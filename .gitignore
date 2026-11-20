@@ -1,0 +1,18 @@
+# Go build artifacts
+/tungbox-ctl/bin/
+*.exe
+*.test
+*.out
+
+# OpenWrt build artifacts
+*.ipk
+*.apk
+/dist/
+/build/
+/tmp/
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
