@@ -55,7 +55,10 @@ return view.extend({
 		const groups = Object.keys(proxies).filter(function(k) {
 			const p = proxies[k];
 			return p && Array.isArray(p.all) && p.all.length > 0;
-		});
+		}).sort(function(a, b) {
+            const rank = k => k === 'proxy' ? 0 : (String(proxies[k].type || '').toLowerCase() === 'selector' ? 1 : 2);
+            return rank(a) - rank(b) || a.localeCompare(b);
+        });
 
 		const delayCells = {};
 		const statusBanner = E('span', { style: 'margin-left:12px;color:#666;' }, '');
@@ -65,7 +68,7 @@ return view.extend({
 			const selectable = String(g.type || 'Selector').toLowerCase() === 'selector';
 			return E('div', { class: 'tb-node-group' }, [
 				E('div', { class: 'tb-group-heading' }, [
-					E('h3', {}, groupName === 'proxy' ? '代理组' : groupName),
+					E('h3', {}, groupName === 'proxy' ? '代理组' : (groupName === 'auto' ? '自动选择' : groupName)),
 					E('span', { class: 'tb-group-meta' }, (selectable ? '手动选择' : '自动选择') + ' · ' + g.all.length + ' 个节点')
 				]),
 				E('p', { class: 'tb-group-current' }, '➜ ' + (g.now || '尚未选择')),
@@ -87,7 +90,7 @@ return view.extend({
 					return E('div', { class: 'tb-node-tile' + (active ? ' is-selected' : '') }, [
 						E('button', {
 							class: 'tb-node-select', type: 'button',
-							disabled: !selectable, 'aria-pressed': String(active),
+							disabled: !selectable || null, 'aria-pressed': String(active),
 							'aria-label': (selectable ? '选择节点：' : '自动选择节点：') + nodeName,
 							click: active ? function() {} : select
 						}, [

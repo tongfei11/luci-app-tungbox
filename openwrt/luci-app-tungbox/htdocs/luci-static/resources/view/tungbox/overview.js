@@ -87,9 +87,9 @@ return view.extend({
 					.catch((err) => ui.addNotification(null, E('p', err.message), 'error'));
 			}
 		}, [
-			E('option', { value: 'rule', selected: st.outbound_mode === 'rule' }, '规则模式 (Rule)'),
-			E('option', { value: 'global', selected: st.outbound_mode === 'global' }, '全局模式 (Global)'),
-			E('option', { value: 'direct', selected: st.outbound_mode === 'direct' }, '直连模式 (Direct)')
+			E('option', { value: 'rule', selected: st.outbound_mode === 'rule' || null }, '规则模式 (Rule)'),
+			E('option', { value: 'global', selected: st.outbound_mode === 'global' || null }, '全局模式 (Global)'),
+			E('option', { value: 'direct', selected: st.outbound_mode === 'direct' || null }, '直连模式 (Direct)')
 		]);
 
 		const dnsModeSelect = E('select', {
@@ -102,13 +102,13 @@ return view.extend({
 				);
 			}
 		}, [
-			E('option', { value: 'fakeip', selected: st.dns_mode === 'fakeip' }, 'Fake-IP'),
-			E('option', { value: 'redir_host', selected: st.dns_mode === 'redir_host' }, 'Redir-Host (真实 IP)')
+			E('option', { value: 'fakeip', selected: st.dns_mode === 'fakeip' || null }, 'Fake-IP'),
+			E('option', { value: 'redir_host', selected: st.dns_mode === 'redir_host' || null }, 'Redir-Host (真实 IP)')
 		]);
 
 		const nodeSelect = E('select', {
 			class: 'cbi-input-select',
-			disabled: !(mainGroup.all && mainGroup.all.length),
+			disabled: !(mainGroup.all && mainGroup.all.length) || null,
 			change: function(ev) {
 				api.selectNode('proxy', ev.target.value)
 					.then(() => ui.addNotification(null, E('p', '主策略组节点已切换为 ' + ev.target.value), 'info'))
@@ -116,7 +116,7 @@ return view.extend({
 			}
 		}, (mainGroup.all && mainGroup.all.length)
 			? mainGroup.all.map(function(name) {
-				return E('option', { value: name, selected: mainGroup.now === name }, name);
+				return E('option', { value: name, selected: mainGroup.now === name || null }, name);
 			})
 			: [E('option', { value: '' }, '请先导入订阅')]);
 

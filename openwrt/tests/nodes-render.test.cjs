@@ -46,9 +46,18 @@ test('nodes use cards with selectable and automatic group behavior', () => {
   } }]));
   const selects = tree.filter(n => n.attrs.class === 'tb-node-select');
   assert.equal(selects.length, 2);
-  assert.equal(selects[0].attrs.disabled, false);
+  assert.equal(selects[0].attrs.disabled, null);
   assert.equal(selects[1].attrs.disabled, true);
   assert.ok(selects.every(n => n.attrs['aria-pressed'] === 'true'));
   assert.equal(tree.filter(n => n.attrs.class === 'tb-node-delay').length, 2);
   assert.ok(!tree.some(n => n.tag === 'table' || /^(tr|td|th|table)( |$)/.test(n.attrs.class || '')));
+});
+
+test('manual proxy group precedes automatic group regardless of API order', () => {
+  const result=page.render([{enabled:true},{proxies:{
+    auto:{type:'URLTest',all:['node-a'],now:'node-a'},
+    proxy:{type:'Selector',all:['node-a'],now:'node-a'}
+  }}]);
+  const groups=result.children.filter(n=>n.attrs&&n.attrs.class==='tb-node-group');
+  assert.match(text(groups[0]), /代理组/);
 });
