@@ -1,0 +1,76 @@
+{
+	"admin/services/tungbox": {
+		"title": "TungBox",
+		"order": 50,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-tungbox" ]
+		}
+	},
+	"admin/services/tungbox/overview": {
+		"title": "概览",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "tungbox/overview"
+		}
+	},
+	"admin/services/tungbox/nodes": {
+		"title": "节点",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "tungbox/nodes"
+		}
+	},
+	"admin/services/tungbox/subscriptions": {
+		"title": "订阅",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "tungbox/subscriptions"
+		}
+	},
+	"admin/services/tungbox/rules": {
+		"title": "规则",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "tungbox/rules"
+		}
+	},
+	"admin/services/tungbox/devices": {
+		"title": "设备管理",
+		"order": 50,
+		"action": {
+			"type": "view",
+			"path": "tungbox/devices"
+		}
+	},
+	"admin/services/tungbox/lan_proxy": {
+		"title": "局域网代理",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "tungbox/lan_proxy"
+		}
+	},
+	"admin/services/tungbox/connections": {
+		"title": "连接与日志",
+		"order": 70,
+		"action": {
+			"type": "view",
+			"path": "tungbox/connections"
+		}
+	},
+	"admin/services/tungbox/settings": {
+		"title": "配置",
+		"order": 80,
+		"action": {
+			"type": "view",
+			"path": "tungbox/settings"
+		}
+	}
+}

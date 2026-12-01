@@ -1,17 +1,20 @@
 # luci-app-tungbox
 
-**TungBox** 的 OpenWrt 路由器版本（LuCI 应用 + Go 轻量核心引擎 + `sing-box`）。
+TungBox 的 OpenWrt 版本：Rust 管理守护进程 + ucode/rpcd 桥接 + LuCI 前端，使用 sing-box 代理内核。
 
-- 完整继承 [TungBox](https://github.com/tongfei11/TungBox) 的订阅解析、Clash YAML 转换、分订阅自定义规则/规则集、DNS/Fake-IP/Hosts 与克制的交互体验。
-- 同时兼容 **OpenWrt 24.10（`.ipk` / `opkg`）** 与 **OpenWrt 25.12（`.apk` / Alpine Package Keeper）**。
-- 后端采用静态编译的 Go 辅助工具（`tungbox-ctl`）+ `procd` 进程守护 + `rpcd` 认证代理 + LuCI JS 前端，路由器侧单 `sing-box` 实例运行。
+当前编译版本：`0318`。实现从 TungBox-main 的 `9379841`（0317）迁入；主要开发与联调基线为 OpenWrt 25.12 ARM64 VM。端到端 LAN 转发与其他硬件兼容性仍需验收。
 
-## 设计方案
+- [最终设计方案](docs/DESIGN_PLAN.md)
+- [开发、构建与 VM 部署说明](openwrt/README.md)
+- [会话衔接与迁移记录](docs/SESSION_HANDOFF.md)
 
-完整架构、功能映射、网络与防火墙联动设计及分阶段实施计划请参阅：
+入口：**服务 → TungBox**。包含概览、节点、订阅、规则、设备管理、局域网代理、连接与日志、配置。
 
-- [docs/DESIGN_PLAN.md](docs/DESIGN_PLAN.md)
+```sh
+cargo test --manifest-path openwrt/tungboxd/Cargo.toml
+./openwrt/scripts/build-rust.sh host
+./openwrt/scripts/run-vm.sh
+./openwrt/scripts/deploy-vm.sh
+```
 
-## 当前状态
-
-项目初始化与架构设计阶段（Milestone 0 准备中）。
+本地 VM 镜像与数据位于 `.local-docs/openwrt-vm/`，不纳入 Git。旧项目保留原始副本，后续开发以本仓库为准。
