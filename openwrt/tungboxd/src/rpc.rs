@@ -62,6 +62,8 @@ fn requires_write_role(method: &str) -> bool {
         method,
         "status"
             | "get_config"
+            | "list_rule_sets"
+            | "preview_rule_set"
             | "get_task"
             | "list_subscriptions"
             | "preview_subscription"
@@ -110,6 +112,28 @@ pub fn dispatch_rpc(
             "desired": state.desired_config.redacted(),
             "revision": state.active_config.revision,
         })),
+
+        "save_settings" => {
+            let section = req.params["section"].as_str().unwrap_or("");
+            let candidate = match state.active_config.patch_settings(section, &req.params["values"]) {
+                Ok(c) => c, Err(e) => return RpcResponse::err(e),
+            };
+            match state.apply_candidate(candidate, req.params["expected_revision"].as_u64().unwrap_or(0), None, applier) {
+                Ok(task) => RpcResponse::ok(json!(task)), Err(e) => RpcResponse::err(e),
+            }
+        }
+        "list_rule_sets" => RpcResponse::ok(crate::rulesets::list(&state.active_config)),
+        "preview_rule_set" => {
+            match crate::rulesets::preview(&state.active_config, req.params["tag"].as_str().unwrap_or(""), req.params["query"].as_str().unwrap_or(""), req.params["offset"].as_u64().unwrap_or(0) as usize) {
+                Ok(data) => RpcResponse::ok(data), Err(e) => RpcResponse::err(e),
+            }
+        }
+        "refresh_rule_set" => {
+            if state.pending_task_id.is_some() { return RpcResponse::err("请先确认或等待当前网络变更回滚"); }
+            match crate::rulesets::ensure(&state.active_config, req.params["tag"].as_str().unwrap_or(""), true) {
+                Ok(()) => RpcResponse::ok(json!({"refreshed":true})), Err(e) => RpcResponse::err(e),
+            }
+        }
 
         "get_task" => {
             let Some(task_id) = req.params.get("task_id").and_then(|v| v.as_str()) else {

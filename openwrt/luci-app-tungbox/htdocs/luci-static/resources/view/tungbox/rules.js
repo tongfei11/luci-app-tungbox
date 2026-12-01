@@ -5,8 +5,51 @@
 
 return view.extend({
 	load: function() {
-		return api.getConfig();
+		return Promise.all([api.getConfig(), api.listRuleSets()]);
 	},
+
+    renderRuleSetBrowser: function(info) {
+        const items = info.items || [];
+        const labels = {};
+        const labelText = item => item.tag+' · '+(item.cached?(item.source==='bundled'?'内置缓存':'已下载缓存'):'未下载');
+        const select = E('select', {class:'cbi-input-select','aria-label':'规则集'}, items.map(item=>E('option',{value:item.tag},item.tag)));
+        const search = E('input',{type:'search',class:'cbi-input-text',placeholder:'搜索域名、IP 或匹配类型','aria-label':'搜索规则'});
+        const status = E('p',{'aria-live':'polite'},'');
+        const body = E('div',{});
+        let offset=0, total=0, busy=false;
+        const previous = E('button',{type:'button',class:'btn',click:()=>{offset=Math.max(0,offset-100);load();}},'上一页');
+        const next = E('button',{type:'button',class:'btn',click:()=>{offset+=100;load();}},'下一页');
+        const refresh = E('button',{type:'button',class:'btn',click:()=>load(true)},'刷新此规则集');
+        const load = function(download) {
+            if(busy)return Promise.resolve();busy=true;
+            previous.disabled=next.disabled=refresh.disabled=select.disabled=true;
+            status.textContent=download?'正在下载并校验规则集…':'正在读取本地规则内容…';
+            return (download?api.refreshRuleSet(select.value):Promise.resolve())
+                .then(()=>download?api.listRuleSets().then(data=>(data.items||[]).forEach(item=>{if(labels[item.tag])labels[item.tag].textContent=labelText(item);})):null)
+                .then(()=>api.previewRuleSet(select.value,search.value.trim(),offset))
+                .then(function(result){
+                    total=result.total||0;body.textContent='';
+                    if(!result.cached){status.textContent='此地址尚无本地缓存，点击「刷新此规则集」下载。';return;}
+                    status.textContent='本地缓存 · '+total+' 条匹配项'+(total?' · 显示 '+(offset+1)+'–'+Math.min(offset+100,total):'')+'（每页 100 条）';
+                    (result.rows||[]).forEach(row=>body.appendChild(E('div',{style:'display:flex;gap:16px;padding:8px 0;border-bottom:1px solid #ddd;'},[
+                        E('code',{style:'flex:0 0 140px;'},row.type),E('span',{style:'min-width:0;overflow-wrap:anywhere;'},row.value)
+                    ])));
+                    if(!total)body.appendChild(E('p',{},'没有匹配的规则。'));
+                }).catch(function(err){body.textContent='';status.textContent=err.message;})
+                .finally(function(){busy=false;select.disabled=refresh.disabled=false;previous.disabled=offset===0;next.disabled=offset+100>=total;});
+        };
+        select.addEventListener('change',function(){offset=0;load();});
+        const form=E('form',{submit:function(event){event.preventDefault();offset=0;load();}},[
+            E('div',{style:'display:flex;gap:8px;flex-wrap:wrap;'},[select,search,E('button',{type:'submit',class:'btn'},'搜索'),refresh])
+        ]);
+        window.setTimeout(()=>load(),0);
+        return E('div',{class:'cbi-section'},[
+            E('h3',{},'默认规则集内容'),
+            E('p',{},'展示本机 SRS 缓存实际解码的匹配项。地址在「配置 → 规则集」修改；缓存存在不代表代理正在运行。订阅自带规则的完整导入尚未接入。'),
+            E('div',{style:'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;'},items.map(item=>{labels[item.tag]=E('span',{style:'padding:8px;border:1px solid #ddd;border-radius:6px;'},labelText(item));return labels[item.tag];})),
+            form,status,body,E('div',{style:'display:flex;gap:8px;margin-top:12px;'},[previous,next])
+        ]);
+    },
 
 	openRuleModal: function(existing, onSave) {
 		const isEdit = !!existing;
@@ -56,7 +99,8 @@ return view.extend({
 		]);
 	},
 
-	render: function(cfgWrap) {
+	render: function(results) {
+        const cfgWrap = results[0];
 		const self = this;
 		const activeCfg = (cfgWrap && cfgWrap.active) || {};
 		const rules = activeCfg.custom_rules || [];
@@ -71,7 +115,7 @@ return view.extend({
 
 		return E('div', { class: 'cbi-map' }, [
 			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;' }, [
-				E('h2', {}, '规则与规则集'),
+				E('h2', {}, '规则'),
 				E('button', {
 					class: 'btn cbi-button-action',
 					click: function() {
@@ -85,6 +129,7 @@ return view.extend({
 			]),
 			E('p', { class: 'cbi-section-descr' }, '路由器无法识别远端终端的进程名与进程路径；从桌面端迁移的 process_name/process_path 规则会被自动跳过，建议改为设备策略或源网段规则。'),
 
+			self.renderRuleSetBrowser(results[1] || {}),
 			E('div', { class: 'cbi-section' }, [
 				E('h3', {}, '自定义规则'),
 				E('div', { class: 'table' }, [

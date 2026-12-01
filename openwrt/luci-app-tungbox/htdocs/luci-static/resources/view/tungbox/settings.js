@@ -4,109 +4,88 @@
 'require view.tungbox.api as api';
 
 return view.extend({
-	load: function() {
-		return Promise.all([api.getConfig(), api.coreInfo()]);
-	},
-
+	load: function() { return Promise.all([api.getConfig(), api.coreInfo()]); },
 	render: function(results) {
-		const cfgWrap = results[0] || {};
-		const activeCfg = cfgWrap.active || {};
+		const wrap = results[0] || {};
+		const cfg = wrap.active || {};
+		let revision = wrap.revision || 1;
+		let saving = false;
 		const coreInfo = results[1] || {};
-		const dns = activeCfg.dns || {};
-		const tun = activeCfg.tun || {};
-		const core = activeCfg.core || {};
-
-		// DNS inputs
-		const localDns = E('input', { type: 'text', class: 'cbi-input-text', value: dns.local_server || '223.5.5.5' });
-		const proxyDns = E('input', { type: 'text', class: 'cbi-input-text', value: dns.proxy_server || 'https://1.1.1.1/dns-query' });
-		const strategySel = E('select', { class: 'cbi-input-select' }, [
-			E('option', { value: 'prefer_ipv4', selected: dns.strategy === 'prefer_ipv4' }, 'IPv4 优先 (默认)'),
-			E('option', { value: 'prefer_ipv6', selected: dns.strategy === 'prefer_ipv6' }, 'IPv6 优先'),
-			E('option', { value: 'ipv4_only', selected: dns.strategy === 'ipv4_only' }, '仅 IPv4'),
-			E('option', { value: 'ipv6_only', selected: dns.strategy === 'ipv6_only' }, '仅 IPv6')
-		]);
-		const fakeipRange = E('input', { type: 'text', class: 'cbi-input-text', value: dns.fakeip_range || '198.18.0.0/15' });
-
-		// TUN & routing inputs
-		const routeModeSel = E('select', { class: 'cbi-input-select' }, [
-			E('option', { value: 'nftables', selected: activeCfg.transparent_route_mode === 'nftables' }, '插件自管 nftables 表（推荐，按设备精确隔离与回滚）'),
-			E('option', { value: 'auto_redirect', selected: activeCfg.transparent_route_mode === 'auto_redirect' }, 'sing-box 内置 auto_redirect')
-		]);
-		const mtuInput = E('input', { type: 'number', class: 'cbi-input-text', value: tun.mtu || 1500 });
-		const stackSel = E('select', { class: 'cbi-input-select' }, [
-			E('option', { value: 'mixed', selected: tun.stack === 'mixed' }, 'Mixed'),
-			E('option', { value: 'system', selected: tun.stack === 'system' }, 'System'),
-			E('option', { value: 'gvisor', selected: tun.stack === 'gvisor' }, 'gVisor')
-		]);
-		const routerSelfCheck = E('input', { type: 'checkbox', checked: !!activeCfg.router_self_proxy });
-
-		// Core & system inputs
-		const coreBinInput = E('input', { type: 'text', class: 'cbi-input-text', value: core.binary_path || '/usr/bin/sing-box' });
-		const proxyFirstCheck = E('input', { type: 'checkbox', checked: core.proxy_first_fetch !== false });
-
-		return E('div', { class: 'cbi-map' }, [
-			E('h2', {}, '配置'),
-
-			E('div', { class: 'cbi-section' }, [
-				E('h3', {}, '1. DNS 设置'),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '国内 DNS'), E('div', { class: 'cbi-value-field' }, localDns)]),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '国外 DNS（经代理）'), E('div', { class: 'cbi-value-field' }, proxyDns)]),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '解析策略'), E('div', { class: 'cbi-value-field' }, strategySel)]),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, 'Fake-IP 网段 (IPv4)'), E('div', { class: 'cbi-value-field' }, fakeipRange)])
-			]),
-
-			E('div', { class: 'cbi-section' }, [
-				E('h3', {}, '2. TUN 与接管参数'),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '透明接管路线'), E('div', { class: 'cbi-value-field' }, routeModeSel)]),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, 'TUN MTU（默认 1500，PPPoE 可调低）'), E('div', { class: 'cbi-value-field' }, mtuInput)]),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '协议栈'), E('div', { class: 'cbi-value-field' }, stackSel)]),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '接管路由器本机流量（默认关闭）'), E('div', { class: 'cbi-value-field' }, routerSelfCheck)])
-			]),
-
-			E('div', { class: 'cbi-section' }, [
-				E('h3', {}, '3. Core 与系统'),
-				E('div', { class: 'cbi-value' }, [
-					E('label', { class: 'cbi-value-title' }, '当前 Core 版本与编译标签'),
-					E('div', { class: 'cbi-value-field' }, coreInfo.installed
-						? (coreInfo.version + ' · Tags: ' + (coreInfo.build_tags || []).join(', '))
-						: '未检测到 sing-box 可执行文件')
-				]),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, 'Core 二进制路径'), E('div', { class: 'cbi-value-field' }, coreBinInput)]),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '更新订阅 / SRS / Core 时代理优先、不通回退直连'), E('div', { class: 'cbi-value-field' }, proxyFirstCheck)])
-			]),
-
-			E('div', { class: 'right' }, [
-				E('button', {
-					class: 'btn cbi-button-apply',
-					click: ui.createHandlerFn(this, function() {
-						const next = JSON.parse(JSON.stringify(activeCfg));
-						next.dns.local_server = localDns.value.trim();
-						next.dns.proxy_server = proxyDns.value.trim();
-						next.dns.strategy = strategySel.value;
-						next.dns.fakeip_range = fakeipRange.value.trim();
-						next.transparent_route_mode = routeModeSel.value;
-						next.tun.mtu = parseInt(mtuInput.value, 10) || 1500;
-						next.tun.stack = stackSel.value;
-						next.router_self_proxy = routerSelfCheck.checked;
-						next.core.binary_path = coreBinInput.value.trim();
-						next.core.proxy_first_fetch = proxyFirstCheck.checked;
-
-						return api.applyConfig(cfgWrap.revision || 1, next)
-							.then(function(task) {
-								if (task.status === 'awaiting_confirm') {
-									api.showConfirmModal(task, () => window.location.reload());
-								} else {
-									window.location.reload();
-								}
-							})
-							.catch((err) => ui.addNotification(null, E('p', err.message), 'error'));
-					})
-				}, '保存并应用配置')
-			])
+		const dns = cfg.dns || {}, tun = cfg.tun || {}, core = cfg.core || {};
+		const input = (value, type) => E('input', { type: type || 'text', class: 'cbi-input-text', value: value });
+		const check = value => E('input', { type: 'checkbox', checked: value || null });
+		const select = (value, options) => E('select', { class: 'cbi-input-select' }, options.map(o => E('option', { value: o[0], selected: value === o[0] || null }, o[1])));
+		const field = (name, control) => E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, name), E('div', { class: 'cbi-value-field' }, control)]);
+		const local = input(dns.local_server || '223.5.5.5');
+		const proxy = input(dns.proxy_server || 'https://1.1.1.1/dns-query');
+		const strategy = select(dns.strategy || 'prefer_ipv4', [['prefer_ipv4','IPv4 优先'],['prefer_ipv6','IPv6 优先'],['ipv4_only','仅 IPv4'],['ipv6_only','仅 IPv6']]);
+		const range = input(dns.fakeip_range || '198.18.0.0/15');
+		const route = select(cfg.transparent_route_mode || 'nftables', [['nftables','插件自管 nftables'],['auto_redirect','sing-box auto_redirect']]);
+		const mtu = input(tun.mtu || 1500, 'number');
+		const stack = select(tun.stack || 'mixed', [['mixed','Mixed'],['system','System'],['gvisor','gVisor']]);
+		const selfProxy = check(!!cfg.router_self_proxy);
+		const binary = input(core.binary_path || '/usr/bin/sing-box');
+		const proxyFirst = check(core.proxy_first_fetch !== false);
+		const tags = ['geosite-private','geosite-cn','geoip-cn','geosite-geolocation-!cn'];
+		const urls = {}, defaults = {};
+		tags.forEach(function(tag) {
+			defaults[tag] = 'https://raw.githubusercontent.com/SagerNet/' + (tag === 'geoip-cn' ? 'sing-geoip' : 'sing-geosite') + '/rule-set/' + tag + '.srs';
+			urls[tag] = input((cfg.rule_set_urls || {})[tag] || defaults[tag]);
+		});
+		const sections = [
+			{ id: 'dns', title: 'DNS', fields: [field('国内 DNS', local),field('国外 DNS（经代理）',proxy),field('解析策略',strategy),field('Fake-IP 网段（IPv4）',range)], values: () => ({local_server:local.value.trim(),proxy_server:proxy.value.trim(),strategy:strategy.value,fakeip_range:range.value.trim()}) },
+			{ id: 'tun', title: 'TUN 与接管', fields: [field('透明接管路线',route),field('MTU（默认 1500）',mtu),field('协议栈',stack),field('接管路由器本机流量',selfProxy)], values: () => ({transparent_route_mode:route.value,mtu:Number(mtu.value),stack:stack.value,router_self_proxy:selfProxy.checked}) },
+			{ id: 'rulesets', title: '规则集', fields: [
+				E('p', {}, '四个默认规则集用于私网、国内域名、国内 IP 直连与非中国域名代理。可修改下载地址；启用代理时会下载并校验，失败保留原配置。'),
+				...tags.map(tag => field(tag, urls[tag])),
+				E('button', { type:'button',class:'btn',click: () => tags.forEach(tag => {urls[tag].value = defaults[tag];}) }, '恢复默认地址'),
+				E('p', {}, '恢复默认地址后需保存。已下载内容和逐项刷新在「规则」页查看。')
+			], values: () => Object.fromEntries(tags.map(tag => [tag,urls[tag].value.trim()])) },
+			{ id: 'core', title: 'Core 与系统', fields: [
+				field('当前 Core', E('span', {}, coreInfo.installed ? coreInfo.version + ' · ' + (coreInfo.build_tags || []).join(', ') : '未检测到 sing-box')),
+				field('Core 二进制路径',binary),field('更新资源时代理优先，失败回退直连',proxyFirst)
+			], values: () => ({binary_path:binary.value.trim(),proxy_first_fetch:proxyFirst.checked}) }
+		];
+		const tabs = [], panels = [], saveButtons = [];
+		const switchTab = function(index) {
+			tabs.forEach(function(button,i) { button.setAttribute('aria-selected',String(i===index)); button.tabIndex=i===index?0:-1; });
+			panels.forEach(function(panel,i) { panel.hidden=i!==index; panel.style.display=i===index?'':'none'; });
+		};
+		const finishSave = function(section) {
+			return api.getConfig().then(function(current) {
+				revision = current.revision;
+				ui.addNotification(null,E('p',section.title + '配置已保存。'),'info');
+			});
+		};
+		sections.forEach(function(section,index) {
+			const save = E('button', { type:'button',class:'btn cbi-button-apply',click: ui.createHandlerFn(this,function() {
+				if (saving) return;
+				saving=true; saveButtons.forEach(b=>{b.disabled=true;});
+				return api.saveSettings(revision,section.id,section.values()).then(function(task) {
+					if (task.status === 'awaiting_confirm') {
+						api.showConfirmModal(task, () => api.getConfig().then(current=>{revision=current.revision;}));
+					} else if (task.status === 'succeeded') { return finishSave(section); }
+					else { throw new Error(task.message || '保存未成功，请检查运行状态'); }
+				}).catch(err=>ui.addNotification(null,E('p',err.message),'error'))
+				.finally(function(){saving=false;saveButtons.forEach(b=>{b.disabled=false;});});
+			}) }, '保存' + section.title + '配置');
+			saveButtons.push(save);
+			tabs.push(E('button', { type:'button',role:'tab',id:'tb-tab-'+section.id,'aria-controls':'tb-panel-'+section.id,'aria-selected':String(index===0),tabindex:index===0?0:-1,
+				click:()=>switchTab(index),keydown:function(event){
+					let next=index;
+					if(event.key==='ArrowRight')next=(index+1)%sections.length;
+					else if(event.key==='ArrowLeft')next=(index+sections.length-1)%sections.length;
+					else if(event.key==='Home')next=0;else if(event.key==='End')next=sections.length-1;else return;
+					event.preventDefault();switchTab(next);tabs[next].focus();
+				} },section.title));
+			panels.push(E('div', { class:'cbi-section',role:'tabpanel',id:'tb-panel-'+section.id,'aria-labelledby':'tb-tab-'+section.id,style:index===0?'':'display:none',hidden:index!==0 ? true : null },[
+				E('h3',{},section.title),...section.fields,E('div',{class:'right',style:'margin-top:16px;'},[save])
+			]));
+		});
+		return E('div',{class:'cbi-map tb-settings'},[
+			E('style',{},'.tb-settings [role=tablist]{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid #ccc;margin-bottom:20px}.tb-settings [role=tab]{padding:10px 16px;background:none;border:0;border-bottom:2px solid transparent;cursor:pointer;color:inherit}.tb-settings [role=tab][aria-selected=true]{border-bottom-color:#3265a8;color:#3265a8;font-weight:600}.tb-settings [role=tab]:focus-visible{outline:2px solid #3265a8}.tb-settings [hidden]{display:none!important}.tb-settings input[type=text]{max-width:100%}'),
+			E('h2',{},'配置'),E('div',{role:'tablist','aria-label':'配置分类'},tabs),...panels
 		]);
 	},
-
-	handleSaveApply: null,
-	handleSave: null,
-	handleReset: null
+	handleSaveApply:null,handleSave:null,handleReset:null
 });

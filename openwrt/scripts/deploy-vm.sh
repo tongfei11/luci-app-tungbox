@@ -33,6 +33,9 @@ tar -C "$ROOT_DIR/openwrt/luci-app-tungbox/root" -cf - . \
 tar -C "$ROOT_DIR/openwrt/luci-app-tungbox/htdocs" -cf - . \
   | ssh "${SSH_OPTS[@]}" "$SSH_HOST" "tar -C /www -xf -"
 
+tar -C "$ROOT_DIR/openwrt/tungbox-service/files/rulesets" -cf - . \
+  | ssh "${SSH_OPTS[@]}" "$SSH_HOST" "mkdir -p /usr/share/tungbox/rulesets && tar -C /usr/share/tungbox/rulesets -xf -"
+
 echo "[4/4] Starting tungboxd and reloading LuCI / rpcd..."
 ssh "${SSH_OPTS[@]}" "$SSH_HOST" "rm -rf /tmp/luci-indexcache /tmp/luci-modulecache && /etc/init.d/tungbox enable && /etc/init.d/tungbox restart && /etc/init.d/rpcd restart && /etc/init.d/uhttpd restart && sleep 1 && ubus call luci.tungbox status"
 

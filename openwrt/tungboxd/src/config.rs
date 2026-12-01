@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -306,6 +307,8 @@ impl CustomRule {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default = "default_rule_set_urls")]
+    pub rule_set_urls: BTreeMap<String, String>,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
@@ -338,6 +341,13 @@ pub struct AppConfig {
     pub custom_rules: Vec<CustomRule>,
 }
 
+pub fn default_rule_set_urls() -> BTreeMap<String, String> {
+    ["geosite-private", "geosite-cn", "geoip-cn", "geosite-geolocation-!cn"].iter().map(|tag| {
+        let repo = if *tag == "geoip-cn" { "sing-geoip" } else { "sing-geosite" };
+        (tag.to_string(), format!("https://raw.githubusercontent.com/SagerNet/{repo}/rule-set/{tag}.srs"))
+    }).collect()
+}
+
 fn default_revision() -> u64 {
     1
 }
@@ -348,6 +358,7 @@ fn default_confirm_timeout() -> u64 {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            rule_set_urls: default_rule_set_urls(),
             enabled: false,
             outbound_mode: OutboundMode::Rule,
             dns_mode: DnsMode::Fakeip,
@@ -368,6 +379,28 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn patch_settings(&self, section: &str, values: &serde_json::Value) -> Result<Self, String> {
+        let values = values.as_object().ok_or("settings values must be an object")?;
+        let (target, allowed): (&str, &[&str]) = match section {
+            "dns" => ("dns", &["local_server", "proxy_server", "strategy", "fakeip_range"]),
+            "tun" => ("", &["transparent_route_mode", "mtu", "stack", "router_self_proxy"]),
+            "core" => ("core", &["binary_path", "proxy_first_fetch"]),
+            "rulesets" => ("rule_set_urls", &["geosite-private", "geosite-cn", "geoip-cn", "geosite-geolocation-!cn"]),
+            _ => return Err("unknown settings section".into()),
+        };
+        let mut doc = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        for (key, value) in values {
+            if !allowed.contains(&key.as_str()) { return Err(format!("field {key} is not allowed in {section}")); }
+            if section == "tun" {
+                if key == "mtu" || key == "stack" { doc["tun"][key] = value.clone(); }
+                else { doc[key] = value.clone(); }
+            } else { doc[target][key] = value.clone(); }
+        }
+        let next: Self = serde_json::from_value(doc).map_err(|e| e.to_string())?;
+        next.validate()?;
+        Ok(next)
+    }
+
     /// Load config from JSON file, falling back to safe defaults if missing.
     pub fn load_or_default(path: &Path) -> Result<Self, String> {
         if !path.exists() {
@@ -399,6 +432,11 @@ impl AppConfig {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        let defaults = default_rule_set_urls();
+        if self.rule_set_urls.len() != 4 || self.rule_set_urls.iter().any(|(tag, url)|
+            !defaults.contains_key(tag) || !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(char::is_whitespace)) {
+            return Err("four known rule sets with HTTP(S) URLs are required".into());
+        }
         if self.tun.mtu < 576 || self.tun.mtu > 9000 {
             return Err(format!("invalid TUN MTU {}, expected 576..=9000", self.tun.mtu));
         }
@@ -441,6 +479,9 @@ impl AppConfig {
         self.enabled != old.enabled
             || self.dns_mode != old.dns_mode
             || self.dns != old.dns
+            || self.rule_set_urls != old.rule_set_urls
+            || self.tun != old.tun
+            || self.core != old.core
             || self.default_device_policy != old.default_device_policy
             || self.devices != old.devices
             || self.router_self_proxy != old.router_self_proxy

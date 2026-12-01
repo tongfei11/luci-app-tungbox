@@ -44,3 +44,13 @@ cargo test
    nft list ruleset | grep -i flowtable || true
    ```
 3. 部署 `tungbox-service` 与 `luci-app-tungbox` 后，访问 LuCI **服务 → TungBox → 概览**，按设计文档第 6 节的验收矩阵逐项验证。
+
+## 配置与规则集
+
+「配置」页分为 DNS、TUN 与接管、规则集、Core 与系统，分别保存；其他标签的未保存输入保留在当前页面。保存采用修订号检查，涉及网络的变更仍需确认。
+
+四个默认 SRS 随包提供，下载地址在「配置 → 规则集」设置。「规则」页读取本地文件实际解码的匹配项，支持搜索、每页 100 项及逐个刷新。内置基线与已下载缓存分别标识；下载失败或 SRS 校验失败保留旧文件。
+
+```sh
+node --test openwrt/tests/*.test.cjs
+```

@@ -50,6 +50,7 @@ pub struct PersistentTxMarker {
 /// Pluggable runtime applier so unit tests can verify validation, rollback,
 /// timeout, and crash-recovery without touching host firewall/network.
 pub trait RuntimeApplier: Send + Sync {
+    fn prepare_rulesets(&self, _cfg: &AppConfig) -> Result<(), String> { Ok(()) }
     fn check_core_config(&self, binary_path: &str, config_json: &Value) -> Result<(), String>;
     fn apply_runtime(&self, cfg: &AppConfig, config_json: &Value, nft_ruleset: &str)
         -> Result<(), String>;
@@ -118,7 +119,18 @@ impl SystemApplier {
                 let _ = std::process::Command::new("kill")
                     .arg(pid.to_string())
                     .output();
-                std::thread::sleep(std::time::Duration::from_millis(200));
+                // Wait for the old listener to close before spawning its replacement.
+                // A fixed delay can race with sing-box shutdown after large rule sets load.
+                for _ in 0..40 {
+                    let stat = fs::read_to_string(format!("/proc/{pid}/stat"));
+                    let exited = stat.as_ref().map(|s| s.rsplit_once(')').map(|(_,rest)| rest.trim_start().starts_with('Z')).unwrap_or(false)).unwrap_or(true);
+                    if exited { break; }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                if fs::read_to_string(format!("/proc/{pid}/stat")).map(|s| !s.rsplit_once(')').map(|(_,r)| r.trim_start().starts_with('Z')).unwrap_or(false)).unwrap_or(false) {
+                    let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).output();
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
             }
             let _ = fs::remove_file(&pid_path);
         }
@@ -149,6 +161,10 @@ impl SystemApplier {
 }
 
 impl RuntimeApplier for SystemApplier {
+    fn prepare_rulesets(&self, cfg: &AppConfig) -> Result<(), String> {
+        crate::rulesets::prepare(cfg)
+    }
+
     fn check_core_config(&self, binary_path: &str, config_json: &Value) -> Result<(), String> {
         let _ = fs::create_dir_all(&self.run_dir);
         let candidate_path = self.run_dir.join("sing-box.candidate.json");
@@ -290,6 +306,7 @@ impl DaemonState {
             ));
             let restore_cfg = self.last_known_good.clone();
             let outbounds = self.load_outbounds_for(&restore_cfg);
+            applier.prepare_rulesets(&restore_cfg)?;
             let sb = generate_singbox_config(&restore_cfg, &outbounds)?;
             let nft = render_nftables_ruleset(&restore_cfg);
             if let Err(err) = applier.apply_runtime(&restore_cfg, &sb, &nft) {
@@ -362,6 +379,7 @@ impl DaemonState {
             confirm_deadline: None,
         };
 
+        if candidate.enabled { applier.prepare_rulesets(&candidate)?; }
         let outbounds = self.load_outbounds_for(&candidate);
         let sb_json = match generate_singbox_config(&candidate, &outbounds) {
             Ok(v) => v,

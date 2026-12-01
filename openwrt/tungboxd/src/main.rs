@@ -3,6 +3,7 @@ mod core_mgr;
 mod generator;
 mod nftables;
 mod rpc;
+mod rulesets;
 mod state;
 mod subscription;
 
@@ -34,6 +35,9 @@ fn main() {
                     std::process::exit(1);
                 }
             };
+            if let Err(e) = rulesets::prepare(&st.active_config) {
+                eprintln!("rule set initialization warning: {e}");
+            }
             if let Err(e) = st.recover_on_boot(applier.as_ref()) {
                 eprintln!("boot recovery warning: {e}");
             }
@@ -92,6 +96,35 @@ mod tests {
         let base = std::env::temp_dir().join(format!("tungboxd-test-{tag}-{}", now_unix()));
         let _ = std::fs::remove_dir_all(&base);
         (base.join("data"), base.join("run"))
+    }
+
+    #[test]
+    fn settings_sections_preserve_other_sections_and_secrets() {
+        let mut original = AppConfig::default();
+        original.core.clash_api_secret = "real-secret".into();
+        original.lan_proxy.password = "real-password".into();
+        let changed = original.patch_settings("dns", &json!({"local_server":"119.29.29.29"})).unwrap();
+        assert_eq!(changed.dns.local_server, "119.29.29.29");
+        assert_eq!(changed.tun, original.tun);
+        assert_eq!(changed.core, original.core);
+        assert_eq!(changed.lan_proxy, original.lan_proxy);
+        assert!(original.patch_settings("dns", &json!({"core":{}})).is_err());
+        assert!(original.patch_settings("rulesets", &json!({"unknown":"https://example.com/a.srs"})).is_err());
+        assert!(original.patch_settings("rulesets", &json!({"geoip-cn":"file:///tmp/a"})).is_err());
+    }
+
+    #[test]
+    fn old_configs_gain_four_default_rule_sets_and_runtime_references() {
+        let cfg: AppConfig = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(cfg.rule_set_urls.len(), 4);
+        let sb = generate_singbox_config(&cfg, &[]).unwrap();
+        assert_eq!(sb["route"]["rule_set"].as_array().unwrap().len(), 4);
+        let referenced: Vec<&str> = sb["route"]["rules"].as_array().unwrap().iter()
+            .filter_map(|r| r["rule_set"].as_array().and_then(|a| a[0].as_str())).collect();
+        assert_eq!(referenced, vec!["geosite-private", "geosite-cn", "geosite-geolocation-!cn", "geoip-cn"]);
+        for tag in cfg.rule_set_urls.keys() {
+            assert!(sb["route"]["rules"].as_array().unwrap().iter().any(|r| r["rule_set"] == json!([tag])));
+        }
     }
 
     #[test]

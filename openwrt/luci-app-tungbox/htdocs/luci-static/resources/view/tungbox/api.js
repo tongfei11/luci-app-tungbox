@@ -3,6 +3,10 @@
 'require rpc';
 'require ui';
 
+const callSaveSettings = rpc.declare({ object: 'luci.tungbox', method: 'save_settings', params: ['expected_revision', 'section', 'values'] });
+const callListRuleSets = rpc.declare({ object: 'luci.tungbox', method: 'list_rule_sets' });
+const callPreviewRuleSet = rpc.declare({ object: 'luci.tungbox', method: 'preview_rule_set', params: ['tag', 'query', 'offset'] });
+const callRefreshRuleSet = rpc.declare({ object: 'luci.tungbox', method: 'refresh_rule_set', params: ['tag'] });
 const callStatus = rpc.declare({ object: 'luci.tungbox', method: 'status' });
 const callGetConfig = rpc.declare({ object: 'luci.tungbox', method: 'get_config' });
 const callGetTask = rpc.declare({ object: 'luci.tungbox', method: 'get_task', params: ['task_id'] });
@@ -35,6 +39,10 @@ function makeIdempotencyKey(prefix) {
 }
 
 return baseclass.extend({
+    saveSettings: (revision, section, values) => callSaveSettings(revision, section, values).then(unwrap),
+    listRuleSets: () => callListRuleSets().then(unwrap),
+    previewRuleSet: (tag, query, offset) => callPreviewRuleSet(tag, query || '', offset || 0).then(unwrap),
+    refreshRuleSet: (tag) => callRefreshRuleSet(tag).then(unwrap),
 	status: () => callStatus().then(unwrap),
 	getConfig: () => callGetConfig().then(unwrap),
 	getTask: (taskId) => callGetTask(taskId).then(unwrap),

@@ -238,6 +238,16 @@ pub fn generate_singbox_config(
         "outbound": "direct",
     }));
 
+    for tag in ["geosite-private", "geosite-cn", "geosite-geolocation-!cn", "geoip-cn"] {
+        route_rules.push(json!({"rule_set": [tag], "outbound": if tag == "geosite-geolocation-!cn" { "proxy" } else { "direct" }}));
+    }
+    // Mode changes through Clash API must take precedence over ordinary routing.
+    route_rules.insert(3, json!({"clash_mode":"global", "outbound":"proxy"}));
+    route_rules.insert(3, json!({"clash_mode":"direct", "outbound":"direct"}));
+    let rule_sets: Vec<Value> = cfg.rule_set_urls.iter().map(|(tag, url)| json!({
+        "type":"local", "tag":tag, "format":"binary", "path":crate::rulesets::cache_path(tag, url)
+    })).collect();
+
     let final_outbound = match cfg.outbound_mode {
         OutboundMode::Direct => "direct",
         OutboundMode::Global | OutboundMode::Rule => "proxy",
@@ -259,6 +269,7 @@ pub fn generate_singbox_config(
         "outbounds": outbounds,
         "route": {
             "rules": route_rules,
+            "rule_set": rule_sets,
             "final": final_outbound,
             "auto_detect_interface": true,
             "default_domain_resolver": "dns-local"

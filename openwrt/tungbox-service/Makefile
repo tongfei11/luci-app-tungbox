@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tungbox-service
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=0320
+PKG_RELEASE:=0321
 
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=TungBox
@@ -31,6 +31,8 @@ define Build/Compile
 endef
 
 define Package/tungbox-service/install
+	$(INSTALL_DIR) $(1)/usr/share/tungbox/rulesets
+	$(INSTALL_DATA) ./files/rulesets/*.srs $(1)/usr/share/tungbox/rulesets/
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(CURDIR)/../tungboxd/target/release/tungboxd $(1)/usr/bin/tungboxd
 
