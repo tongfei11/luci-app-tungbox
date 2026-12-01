@@ -120,9 +120,8 @@ return view.extend({
 			]),
 			!st.enabled
 				? E('div', { class: 'alert-message info' }, '透明代理当前未开启：你仍可查看节点、预选节点并进行离线 TCP 延迟测速。')
-				: '',
-			sections.length ? sections : E('p', {}, '暂无可用代理分组，请先在「订阅」页导入订阅。')
-		]);
+				: ''
+		].concat(sections.length ? sections : [E('p', {}, '暂无可用代理分组，请先在「订阅」页导入订阅。')]));
 	},
 
 	handleSaveApply: null,
