@@ -15,7 +15,9 @@
           "list_logs",
           "core_info",
           "list_rule_sets",
-          "preview_rule_set"
+          "preview_rule_set",
+          "start_read_operation",
+          "get_operation"
         ],
         "luci-rpc": [
           "getHostHints"
@@ -34,7 +36,8 @@
           "refresh_subscription",
           "delete_subscription",
           "save_settings",
-          "refresh_rule_set"
+          "refresh_rule_set",
+          "start_write_operation"
         ]
       }
     }

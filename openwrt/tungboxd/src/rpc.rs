@@ -674,6 +674,106 @@ fn req_pending_task(state: &DaemonState) -> Option<Value> {
     state.tasks.get(id).map(|t| json!(t))
 }
 
+#[derive(Clone)]
+struct Operation {
+    id: u64,
+    method: String,
+    finished: bool,
+    result: Option<Value>,
+    error: Option<String>,
+}
+struct RpcService {
+    state: Arc<Mutex<DaemonState>>,
+    published: Mutex<DaemonState>,
+    operations: Mutex<Vec<Operation>>,
+    write_busy: std::sync::atomic::AtomicBool,
+    sequence: std::sync::atomic::AtomicU64,
+    applier: Arc<dyn RuntimeApplier>,
+}
+impl RpcService {
+    fn new(state: Arc<Mutex<DaemonState>>, applier: Arc<dyn RuntimeApplier>) -> Self {
+        let snapshot = state.lock().unwrap().clone();
+        Self { state, published: Mutex::new(snapshot), operations: Mutex::new(Vec::new()),
+            write_busy: std::sync::atomic::AtomicBool::new(false), sequence: std::sync::atomic::AtomicU64::new(1), applier }
+    }
+    fn snapshot(&self) -> DaemonState {
+        match self.state.try_lock() {
+            Ok(guard) => { let snapshot=guard.clone(); *self.published.lock().unwrap()=snapshot.clone(); snapshot },
+            Err(_) => self.published.lock().unwrap().clone(),
+        }
+    }
+    fn reply(op: &Operation) -> RpcResponse {
+        RpcResponse::ok(json!({"job_id":op.id,"pending":!op.finished,"result":op.result,"error":op.error}))
+    }
+    fn handle(self: &Arc<Self>, req: RpcRequest) -> RpcResponse {
+        if req.method == "get_operation" {
+            let jobs=self.operations.lock().unwrap();
+            return match jobs.iter().find(|o|Some(o.id)==req.params["job_id"].as_u64()) {
+                Some(op)=>Self::reply(op),None=>RpcResponse::err("任务记录已过期，请刷新状态")
+            };
+        }
+        if req.method == "start_read_operation" || req.method == "start_write_operation" {
+            let method=req.params["method"].as_str().unwrap_or("").to_string();
+            let allowed=["test_nodes","preview_subscription","preview_rule_set","list_proxies","list_connections","core_info",
+                "apply_config","save_settings","confirm_task","set_mode","select_node","import_subscription",
+                "update_subscription","refresh_subscription","delete_subscription","refresh_rule_set"];
+            if !allowed.contains(&method.as_str()) {return RpcResponse::err("unsupported background operation");}
+            let write=requires_write_role(&method);
+            if write && (req.method!="start_write_operation" || req.role!="write") {
+                return RpcResponse::err("permission denied: write operation requires write role");
+            }
+            use std::sync::atomic::Ordering::SeqCst;
+            if write && self.write_busy.swap(true,SeqCst) {return RpcResponse::err("正在应用另一项变更，请完成后再保存；页面浏览不受影响");}
+            let mut jobs=self.operations.lock().unwrap();
+            if jobs.iter().filter(|o|!o.finished).count()>=4 || (method=="test_nodes" && jobs.iter().any(|o|!o.finished&&o.method==method)) {
+                if write {self.write_busy.store(false,SeqCst);}
+                return RpcResponse::err("同类后台任务正在进行，请稍后重试");
+            }
+            if jobs.len()>=16 { if let Some(i)=jobs.iter().position(|o|o.finished) {jobs.remove(i);} }
+            let id=self.sequence.fetch_add(1,SeqCst);
+            let op=Operation{id,method:method.clone(),finished:false,result:None,error:None};
+            let reply=Self::reply(&op);jobs.push(op);drop(jobs);
+            let snapshot=self.snapshot();
+            let service=Arc::clone(self);
+            let params=req.params["params"].clone();
+            std::thread::spawn(move || {
+                let request=RpcRequest {method,params,role:if write {"write"} else {"read"}.into()};
+                let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if write {
+                        let mut state=service.state.lock().unwrap();
+                        let result=dispatch_rpc(request,&mut state,service.applier.as_ref());
+                        *service.published.lock().unwrap()=state.clone();
+                        result
+                    } else {
+                        let mut local=snapshot;
+                        dispatch_rpc(request,&mut local,service.applier.as_ref())
+                    }
+                })).unwrap_or_else(|_|RpcResponse::err("后台任务执行失败"));
+                if let Some(op)=service.operations.lock().unwrap().iter_mut().find(|o|o.id==id) {
+                    op.result=result.data;op.error=result.error;op.finished=true;
+                }
+                if write {service.write_busy.store(false,SeqCst);}
+            });
+            return reply;
+        }
+        // Fast read requests use the latest published state while a transaction is
+        // applying. Only conflicting writes are rejected; the UI never waits on I/O.
+        if !requires_write_role(&req.method) {
+            return dispatch_rpc(req,&mut self.snapshot(),self.applier.as_ref());
+        }
+        if self.write_busy.load(std::sync::atomic::Ordering::SeqCst) {
+            return RpcResponse::err("另一项变更正在进行，请稍后重试");
+        }
+        match self.state.try_lock() {
+            Ok(mut state) => {
+                let response=dispatch_rpc(req,&mut state,self.applier.as_ref());
+                *self.published.lock().unwrap()=state.clone();response
+            },
+            Err(_)=>RpcResponse::err("后台正在应用配置，请稍后重试"),
+        }
+    }
+}
+
 pub fn serve_unix_socket(
     socket_path: &Path,
     state: Arc<Mutex<DaemonState>>,
@@ -688,13 +788,13 @@ pub fn serve_unix_socket(
     let listener =
         UnixListener::bind(socket_path).map_err(|e| format!("bind unix socket failed: {e}"))?;
 
+    let service=Arc::new(RpcService::new(state,applier));
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
-                let st = Arc::clone(&state);
-                let ap = Arc::clone(&applier);
+                let service = Arc::clone(&service);
                 std::thread::spawn(move || {
-                    handle_client(stream, st, ap);
+                    handle_client(stream, service);
                 });
             }
             Err(e) => eprintln!("unix accept error: {e}"),
@@ -705,8 +805,7 @@ pub fn serve_unix_socket(
 
 fn handle_client(
     mut stream: UnixStream,
-    state: Arc<Mutex<DaemonState>>,
-    applier: Arc<dyn RuntimeApplier>,
+    service: Arc<RpcService>,
 ) {
     let mut reader = BufReader::new(match stream.try_clone() {
         Ok(s) => s,
@@ -718,14 +817,60 @@ fn handle_client(
     }
 
     let resp = match serde_json::from_str::<RpcRequest>(&line) {
-        Ok(req) => match state.lock() {
-            Ok(mut guard) => dispatch_rpc(req, &mut guard, applier.as_ref()),
-            Err(_) => RpcResponse::err("daemon state lock poisoned"),
-        },
+        Ok(req) => service.handle(req),
         Err(e) => RpcResponse::err(format!("invalid JSON-RPC request: {e}")),
     };
 
     if let Ok(text) = serde_json::to_string(&resp) {
         let _ = writeln!(stream, "{text}");
+    }
+}
+
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    struct GateApplier { started: mpsc::Sender<()>, release: Mutex<mpsc::Receiver<()>> }
+    impl RuntimeApplier for GateApplier {
+        fn check_core_config(&self,_:&str,_:&Value)->Result<(),String>{Ok(())}
+        fn apply_runtime(&self,_:&AppConfig,_:&Value,_:&str)->Result<(),String>{
+            self.started.send(()).unwrap(); self.release.lock().unwrap().recv().unwrap();Ok(())
+        }
+        fn local_health_probe(&self,_:&AppConfig)->bool{true}
+        fn teardown_transparent(&self){}
+    }
+    fn req(method:&str,params:Value,write:bool)->RpcRequest {
+        RpcRequest{method:method.into(),params,role:if write{"write"}else{"read"}.into()}
+    }
+    #[test]
+    fn slow_save_keeps_reads_and_job_polling_responsive_and_rejects_conflicting_write() {
+        let dir=std::env::temp_dir().join(format!("tungbox-interaction-{}",std::process::id()));
+        let state=Arc::new(Mutex::new(DaemonState::load(dir.join("data"),dir.join("run")).unwrap()));
+        let (started_tx,started_rx)=mpsc::channel();let (release_tx,release_rx)=mpsc::channel();
+        let service=Arc::new(RpcService::new(Arc::clone(&state),Arc::new(GateApplier{started:started_tx,release:Mutex::new(release_rx)})));
+        let start=service.handle(req("start_write_operation",json!({"method":"save_settings","params":{"section":"dns","values":{},"expected_revision":1}}),true));
+        let id=start.data.unwrap()["job_id"].clone();started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let (done_tx,done_rx)=mpsc::channel();let reader=Arc::clone(&service);
+        let thread=std::thread::spawn(move||{
+            assert!(reader.handle(req("get_config",json!({}),false)).ok);
+            assert!(reader.handle(req("list_rule_sets",json!({}),false)).ok);
+            assert!(reader.handle(req("get_operation",json!({"job_id":id}),false)).data.unwrap()["pending"].as_bool().unwrap());
+            assert!(!reader.handle(req("start_write_operation",json!({"method":"save_settings","params":{}}),true)).ok);
+            done_tx.send(()).unwrap();
+        });
+        let responsive=done_rx.recv_timeout(Duration::from_millis(500)).is_ok();
+        release_tx.send(()).unwrap();thread.join().unwrap();
+        assert!(responsive,"reading and navigation must not wait for network apply");
+    }
+    #[test]
+    fn read_job_cannot_escalate_to_write() {
+        let dir=std::env::temp_dir().join(format!("tungbox-permissions-{}",std::process::id()));
+        let state=Arc::new(Mutex::new(DaemonState::load(dir.join("data"),dir.join("run")).unwrap()));
+        let service=Arc::new(RpcService::new(state,Arc::new(crate::state::DryRunApplier::default())));
+        for method in ["start_read_operation","start_write_operation"] {
+            assert!(!service.handle(req(method,json!({"method":"save_settings","params":{}}),false)).ok);
+        }
     }
 }

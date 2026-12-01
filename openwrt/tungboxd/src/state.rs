@@ -221,6 +221,7 @@ impl RuntimeApplier for SystemApplier {
     }
 }
 
+#[derive(Clone)]
 pub struct DaemonState {
     pub data_dir: PathBuf,
     #[allow(dead_code)]

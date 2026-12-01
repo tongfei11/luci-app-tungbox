@@ -36,6 +36,9 @@ function forward(method, params, role) {
 }
 
 const methods = {
+    start_read_operation: { args: { method: 'string', params: {} }, call: (req) => forward('start_read_operation', req.args, 'read') },
+    start_write_operation: { args: { method: 'string', params: {} }, call: (req) => forward('start_write_operation', req.args, 'write') },
+    get_operation: { args: { job_id: 0 }, call: (req) => forward('get_operation', req.args, 'read') },
     save_settings: { args: { expected_revision: 0, section: 'string', values: {} }, call: (req) => forward('save_settings', req.args, 'write') },
     list_rule_sets: { call: () => forward('list_rule_sets', {}, 'read') },
     preview_rule_set: { args: { tag: 'string', query: 'string', offset: 0 }, call: (req) => forward('preview_rule_set', req.args, 'read') },

@@ -3,28 +3,49 @@
 'require rpc';
 'require ui';
 
-const callSaveSettings = rpc.declare({ object: 'luci.tungbox', method: 'save_settings', params: ['expected_revision', 'section', 'values'] });
+const callStartRead = rpc.declare({ object: 'luci.tungbox', method: 'start_read_operation', params: ['method', 'params'] });
+const callStartWrite = rpc.declare({ object: 'luci.tungbox', method: 'start_write_operation', params: ['method', 'params'] });
+const callGetOperation = rpc.declare({ object: 'luci.tungbox', method: 'get_operation', params: ['job_id'] });
+
+// Each RPC returns quickly; only this operation's button waits for its result.
+function background(method, fields, write) {
+    return function() {
+        const args = arguments, params = {};
+        fields.forEach((field,i) => { params[field] = args[i]; });
+        const started = Date.now();
+        function poll(job) {
+            if (job.error) throw new Error(job.error);
+            if (!job.pending) return { ok:true, data:job.result };
+            if (Date.now()-started > 120000) throw new Error('后台任务仍未完成，请刷新状态后再操作');
+            return new Promise(resolve=>window.setTimeout(resolve,300))
+                .then(()=>callGetOperation(job.job_id).then(unwrap)).then(poll);
+        }
+        return (write?callStartWrite:callStartRead)(method,params).then(unwrap).then(poll);
+    };
+}
+
+const callSaveSettings = background('save_settings', ['expected_revision', 'section', 'values'], true);
 const callListRuleSets = rpc.declare({ object: 'luci.tungbox', method: 'list_rule_sets' });
-const callPreviewRuleSet = rpc.declare({ object: 'luci.tungbox', method: 'preview_rule_set', params: ['tag', 'query', 'offset'] });
-const callRefreshRuleSet = rpc.declare({ object: 'luci.tungbox', method: 'refresh_rule_set', params: ['tag'] });
+const callPreviewRuleSet = background('preview_rule_set', ['tag', 'query', 'offset'], false);
+const callRefreshRuleSet = background('refresh_rule_set', ['tag'], true);
 const callStatus = rpc.declare({ object: 'luci.tungbox', method: 'status' });
 const callGetConfig = rpc.declare({ object: 'luci.tungbox', method: 'get_config' });
 const callGetTask = rpc.declare({ object: 'luci.tungbox', method: 'get_task', params: ['task_id'] });
-const callApplyConfig = rpc.declare({ object: 'luci.tungbox', method: 'apply_config', params: ['expected_revision', 'idempotency_key', 'config'] });
-const callConfirmTask = rpc.declare({ object: 'luci.tungbox', method: 'confirm_task', params: ['task_id'] });
-const callSetMode = rpc.declare({ object: 'luci.tungbox', method: 'set_mode', params: ['mode'] });
-const callSelectNode = rpc.declare({ object: 'luci.tungbox', method: 'select_node', params: ['group', 'node'] });
+const callApplyConfig = background('apply_config', ['expected_revision', 'idempotency_key', 'config'], true);
+const callConfirmTask = background('confirm_task', ['task_id'], true);
+const callSetMode = background('set_mode', ['mode'], true);
+const callSelectNode = background('select_node', ['group', 'node'], true);
 const callListSubs = rpc.declare({ object: 'luci.tungbox', method: 'list_subscriptions' });
-const callPreviewSub = rpc.declare({ object: 'luci.tungbox', method: 'preview_subscription', params: ['content', 'url'] });
-const callImportSub = rpc.declare({ object: 'luci.tungbox', method: 'import_subscription', params: ['name', 'source_type', 'content', 'url'] });
-const callUpdateSub = rpc.declare({ object: 'luci.tungbox', method: 'update_subscription', params: ['id', 'name', 'url'] });
-const callRefreshSub = rpc.declare({ object: 'luci.tungbox', method: 'refresh_subscription', params: ['id'] });
-const callDeleteSub = rpc.declare({ object: 'luci.tungbox', method: 'delete_subscription', params: ['id'] });
-const callListProxies = rpc.declare({ object: 'luci.tungbox', method: 'list_proxies' });
-const callTestNodes = rpc.declare({ object: 'luci.tungbox', method: 'test_nodes', params: ['node'] });
-const callListConnections = rpc.declare({ object: 'luci.tungbox', method: 'list_connections', params: ['offset', 'limit'] });
+const callPreviewSub = background('preview_subscription', ['content', 'url'], false);
+const callImportSub = background('import_subscription', ['name', 'source_type', 'content', 'url'], true);
+const callUpdateSub = background('update_subscription', ['id', 'name', 'url'], true);
+const callRefreshSub = background('refresh_subscription', ['id'], true);
+const callDeleteSub = background('delete_subscription', ['id'], true);
+const callListProxies = background('list_proxies', [], false);
+const callTestNodes = background('test_nodes', ['node'], false);
+const callListConnections = background('list_connections', ['offset', 'limit'], false);
 const callListLogs = rpc.declare({ object: 'luci.tungbox', method: 'list_logs', params: ['limit'] });
-const callCoreInfo = rpc.declare({ object: 'luci.tungbox', method: 'core_info' });
+const callCoreInfo = background('core_info', [], false);
 const callHostHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints' });
 
 function unwrap(resp) {

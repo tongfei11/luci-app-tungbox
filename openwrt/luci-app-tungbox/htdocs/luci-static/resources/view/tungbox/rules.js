@@ -16,18 +16,16 @@ return view.extend({
         const search = E('input',{type:'search',class:'cbi-input-text',placeholder:'搜索域名、IP 或匹配类型','aria-label':'搜索规则'});
         const status = E('p',{'aria-live':'polite'},'');
         const body = E('div',{});
-        let offset=0, total=0, busy=false;
+        let offset=0, total=0, request=0, refreshing=false;
         const previous = E('button',{type:'button',class:'btn',click:()=>{offset=Math.max(0,offset-100);load();}},'上一页');
         const next = E('button',{type:'button',class:'btn',click:()=>{offset+=100;load();}},'下一页');
-        const refresh = E('button',{type:'button',class:'btn',click:()=>load(true)},'刷新此规则集');
-        const load = function(download) {
-            if(busy)return Promise.resolve();busy=true;
-            previous.disabled=next.disabled=refresh.disabled=select.disabled=true;
-            status.textContent=download?'正在下载并校验规则集…':'正在读取本地规则内容…';
-            return (download?api.refreshRuleSet(select.value):Promise.resolve())
-                .then(()=>download?api.listRuleSets().then(data=>(data.items||[]).forEach(item=>{if(labels[item.tag])labels[item.tag].textContent=labelText(item);})):null)
-                .then(()=>api.previewRuleSet(select.value,search.value.trim(),offset))
+        const refresh = E('button',{type:'button',class:'btn',click:()=>download()},'刷新此规则集');
+        const load = function() {
+            const version=++request;
+            status.textContent='正在读取本地规则内容…';
+            return api.previewRuleSet(select.value,search.value.trim(),offset)
                 .then(function(result){
+                    if(version!==request)return;
                     total=result.total||0;body.textContent='';
                     if(!result.cached){status.textContent='此地址尚无本地缓存，点击「刷新此规则集」下载。';return;}
                     status.textContent='本地缓存 · '+total+' 条匹配项'+(total?' · 显示 '+(offset+1)+'–'+Math.min(offset+100,total):'')+'（每页 100 条）';
@@ -35,8 +33,17 @@ return view.extend({
                         E('code',{style:'flex:0 0 140px;'},row.type),E('span',{style:'min-width:0;overflow-wrap:anywhere;'},row.value)
                     ])));
                     if(!total)body.appendChild(E('p',{},'没有匹配的规则。'));
-                }).catch(function(err){body.textContent='';status.textContent=err.message;})
-                .finally(function(){busy=false;select.disabled=refresh.disabled=false;previous.disabled=offset===0;next.disabled=offset+100>=total;});
+                }).catch(function(err){if(version===request){body.textContent='';status.textContent=err.message;}})
+                .finally(function(){if(version===request){previous.disabled=offset===0;next.disabled=offset+100>=total;}});
+        };
+        const download = function() {
+            if(refreshing)return;
+            const tag=select.value;refreshing=true;refresh.disabled=true;
+            return api.refreshRuleSet(tag).then(()=>api.listRuleSets()).then(function(data){
+                (data.items||[]).forEach(item=>{if(labels[item.tag])labels[item.tag].textContent=labelText(item);});
+                if(select.value===tag)return load();
+            }).catch(err=>ui.addNotification(null,E('p',err.message),'error'))
+                .finally(function(){refreshing=false;refresh.disabled=false;});
         };
         select.addEventListener('change',function(){offset=0;load();});
         const form=E('form',{submit:function(event){event.preventDefault();offset=0;load();}},[
@@ -54,12 +61,12 @@ return view.extend({
 	openRuleModal: function(existing, onSave) {
 		const isEdit = !!existing;
 		const typeSelect = E('select', { class: 'cbi-input-select' }, [
-			E('option', { value: 'domain_suffix', selected: !existing || existing.match_type === 'domain_suffix' }, '域名后缀 (domain_suffix)'),
-			E('option', { value: 'domain', selected: existing && existing.match_type === 'domain' }, '完整域名 (domain)'),
-			E('option', { value: 'domain_keyword', selected: existing && existing.match_type === 'domain_keyword' }, '域名关键字 (domain_keyword)'),
-			E('option', { value: 'ip_cidr', selected: existing && existing.match_type === 'ip_cidr' }, '目标 IP CIDR (ip_cidr)'),
-			E('option', { value: 'source_ip_cidr', selected: existing && existing.match_type === 'source_ip_cidr' }, '源设备/网段 CIDR (source_ip_cidr)'),
-			E('option', { value: 'rule_set', selected: existing && existing.match_type === 'rule_set' }, '规则集 (rule_set)')
+			E('option', { value: 'domain_suffix', selected: (!existing || existing.match_type === 'domain_suffix') || null }, '域名后缀 (domain_suffix)'),
+			E('option', { value: 'domain', selected: (existing && existing.match_type === 'domain') || null }, '完整域名 (domain)'),
+			E('option', { value: 'domain_keyword', selected: (existing && existing.match_type === 'domain_keyword') || null }, '域名关键字 (domain_keyword)'),
+			E('option', { value: 'ip_cidr', selected: (existing && existing.match_type === 'ip_cidr') || null }, '目标 IP CIDR (ip_cidr)'),
+			E('option', { value: 'source_ip_cidr', selected: (existing && existing.match_type === 'source_ip_cidr') || null }, '源设备/网段 CIDR (source_ip_cidr)'),
+			E('option', { value: 'rule_set', selected: (existing && existing.match_type === 'rule_set') || null }, '规则集 (rule_set)')
 		]);
 		const valInput = E('input', {
 			type: 'text',
@@ -68,8 +75,8 @@ return view.extend({
 			placeholder: '例如 google.com 或 192.168.1.50/32'
 		});
 		const outSelect = E('select', { class: 'cbi-input-select' }, [
-			E('option', { value: 'proxy', selected: !existing || existing.outbound === 'proxy' }, '代理 (proxy)'),
-			E('option', { value: 'direct', selected: existing && existing.outbound === 'direct' }, '直连 (direct)')
+			E('option', { value: 'proxy', selected: (!existing || existing.outbound === 'proxy') || null }, '代理 (proxy)'),
+			E('option', { value: 'direct', selected: (existing && existing.outbound === 'direct') || null }, '直连 (direct)')
 		]);
 
 		ui.showModal(isEdit ? '编辑规则' : '添加规则', [

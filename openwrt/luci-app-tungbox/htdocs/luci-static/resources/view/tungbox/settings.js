@@ -9,7 +9,7 @@ return view.extend({
 		const wrap = results[0] || {};
 		const cfg = wrap.active || {};
 		let revision = wrap.revision || 1;
-		let saving = false;
+
 		const coreInfo = results[1] || {};
 		const dns = cfg.dns || {}, tun = cfg.tun || {}, core = cfg.core || {};
 		const input = (value, type) => E('input', { type: type || 'text', class: 'cbi-input-text', value: value });
@@ -46,7 +46,7 @@ return view.extend({
 				field('Core 二进制路径',binary),field('更新资源时代理优先，失败回退直连',proxyFirst)
 			], values: () => ({binary_path:binary.value.trim(),proxy_first_fetch:proxyFirst.checked}) }
 		];
-		const tabs = [], panels = [], saveButtons = [];
+		const tabs = [], panels = [];
 		const switchTab = function(index) {
 			tabs.forEach(function(button,i) { button.setAttribute('aria-selected',String(i===index)); button.tabIndex=i===index?0:-1; });
 			panels.forEach(function(panel,i) { panel.hidden=i!==index; panel.style.display=i===index?'':'none'; });
@@ -59,17 +59,15 @@ return view.extend({
 		};
 		sections.forEach(function(section,index) {
 			const save = E('button', { type:'button',class:'btn cbi-button-apply',click: ui.createHandlerFn(this,function() {
-				if (saving) return;
-				saving=true; saveButtons.forEach(b=>{b.disabled=true;});
+				save.disabled=true;
 				return api.saveSettings(revision,section.id,section.values()).then(function(task) {
 					if (task.status === 'awaiting_confirm') {
 						api.showConfirmModal(task, () => api.getConfig().then(current=>{revision=current.revision;}));
 					} else if (task.status === 'succeeded') { return finishSave(section); }
 					else { throw new Error(task.message || '保存未成功，请检查运行状态'); }
 				}).catch(err=>ui.addNotification(null,E('p',err.message),'error'))
-				.finally(function(){saving=false;saveButtons.forEach(b=>{b.disabled=false;});});
+				.finally(function(){save.disabled=false;});
 			}) }, '保存' + section.title + '配置');
-			saveButtons.push(save);
 			tabs.push(E('button', { type:'button',role:'tab',id:'tb-tab-'+section.id,'aria-controls':'tb-panel-'+section.id,'aria-selected':String(index===0),tabindex:index===0?0:-1,
 				click:()=>switchTab(index),keydown:function(event){
 					let next=index;

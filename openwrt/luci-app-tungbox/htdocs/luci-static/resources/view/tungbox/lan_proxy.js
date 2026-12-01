@@ -14,11 +14,11 @@ return view.extend({
 		const activeCfg = cfgWrap.active || {};
 		const lp = activeCfg.lan_proxy || {};
 
-		const enabledCheck = E('input', { type: 'checkbox', checked: !!lp.enabled });
+		const enabledCheck = E('input', { type: 'checkbox', checked: (!!lp.enabled) || null });
 		const ifaceInput = E('input', { type: 'text', class: 'cbi-input-text', value: lp.interface || 'br-lan' });
 		const listenInput = E('input', { type: 'text', class: 'cbi-input-text', value: lp.listen_addr || '192.168.1.1' });
 		const portInput = E('input', { type: 'number', class: 'cbi-input-text', value: lp.port || 7890 });
-		const authCheck = E('input', { type: 'checkbox', checked: !!lp.auth_enabled });
+		const authCheck = E('input', { type: 'checkbox', checked: (!!lp.auth_enabled) || null });
 		const userInput = E('input', { type: 'text', class: 'cbi-input-text', value: lp.username || '' });
 		const passInput = E('input', { type: 'password', class: 'cbi-input-text', placeholder: '留空则保持原密码' });
 

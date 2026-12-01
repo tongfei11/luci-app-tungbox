@@ -25,7 +25,7 @@ return view.extend({
 			type: 'text',
 			class: 'cbi-input-text',
 			value: existing ? existing.mac : '',
-			disabled: isEdit,
+			disabled: isEdit || null,
 			placeholder: 'aa:bb:cc:dd:ee:ff'
 		});
 		const nameInput = E('input', {
@@ -41,10 +41,10 @@ return view.extend({
 			placeholder: '可选 IPv4（强制代理用，自动发现会填充）'
 		});
 		const policySel = E('select', { class: 'cbi-input-select' }, [
-			E('option', { value: 'rule', selected: existing && existing.policy === 'rule' }, '按规则分流'),
-			E('option', { value: 'force_proxy', selected: existing && existing.policy === 'force_proxy' }, '强制代理'),
-			E('option', { value: 'bypass', selected: !existing || existing.policy === 'bypass' }, '不走代理'),
-			E('option', { value: 'block', selected: existing && existing.policy === 'block' }, '屏蔽外网')
+			E('option', { value: 'rule', selected: (existing && existing.policy === 'rule') || null }, '按规则分流'),
+			E('option', { value: 'force_proxy', selected: (existing && existing.policy === 'force_proxy') || null }, '强制代理'),
+			E('option', { value: 'bypass', selected: (!existing || existing.policy === 'bypass') || null }, '不走代理'),
+			E('option', { value: 'block', selected: (existing && existing.policy === 'block') || null }, '屏蔽外网')
 		]);
 
 		ui.showModal(isEdit ? '编辑设备策略' : '添加设备', [
@@ -111,8 +111,8 @@ return view.extend({
 
 		const deviceList = Object.keys(byMac).sort().map((m) => byMac[m]);
 		const defaultPolicySelect = E('select', { class: 'cbi-input-select' }, [
-			E('option', { value: 'bypass', selected: activeCfg.default_device_policy === 'bypass' }, '默认不走代理（白名单：仅接管指定设备）'),
-			E('option', { value: 'rule', selected: activeCfg.default_device_policy === 'rule' }, '默认按规则分流（全网接管，可单独排除设备）')
+			E('option', { value: 'bypass', selected: (activeCfg.default_device_policy === 'bypass') || null }, '默认不走代理（白名单：仅接管指定设备）'),
+			E('option', { value: 'rule', selected: (activeCfg.default_device_policy === 'rule') || null }, '默认按规则分流（全网接管，可单独排除设备）')
 		]);
 
 		const applyDevices = function(nextDevices, nextDefaultPolicy) {
