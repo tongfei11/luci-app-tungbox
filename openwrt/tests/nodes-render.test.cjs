@@ -8,7 +8,7 @@ function E(tag, attrs, children) {
   if (arguments.length === 2) children = attrs;
   const values = Array.isArray(children) ? children : [children];
   assert.ok(values.every(value => !Array.isArray(value)), 'LuCI children must be flat');
-  return { tag, children: values.filter(value => value != null) };
+  return { tag, attrs: attrs || {}, children: values.filter(value => value != null) };
 }
 const source = fs.readFileSync(path.join(__dirname,
   '../luci-app-tungbox/htdocs/luci-static/resources/view/tungbox/nodes.js'), 'utf8');
@@ -25,12 +25,30 @@ test('multiple proxy groups render their node rows while enabled or stopped', ()
       auto: { all: ['node-b'], now: 'node-b' },
       'node-a': { type: 'Trojan' }, 'node-b': { type: 'Shadowsocks' }
     } }]);
-    assert.equal(result.children.filter(node => node.tag === 'div' &&
-      node.children.some(child => child.tag === 'h3')).length, 2);
+    assert.equal(result.children.filter(node => node.attrs && node.attrs.class === 'tb-node-group').length, 2);
     assert.match(text(result), /node-a/);
     assert.match(text(result), /node-b/);
   }
 });
 test('empty subscription renders a useful empty state', () => {
   assert.match(text(page.render([{ enabled: false }, { proxies: {} }])), /暂无可用代理分组/);
+});
+
+function descendants(node) {
+  if (!node || typeof node !== 'object') return [];
+  return [node].concat(node.children.flatMap(descendants));
+}
+test('nodes use cards with selectable and automatic group behavior', () => {
+  const tree = descendants(page.render([{ enabled: true }, { proxies: {
+    proxy: { type: 'Selector', all: ['node-a'], now: 'node-a' },
+    auto: { type: 'URLTest', all: ['node-a'], now: 'node-a' },
+    'node-a': { type: 'Trojan' }
+  } }]));
+  const selects = tree.filter(n => n.attrs.class === 'tb-node-select');
+  assert.equal(selects.length, 2);
+  assert.equal(selects[0].attrs.disabled, false);
+  assert.equal(selects[1].attrs.disabled, true);
+  assert.ok(selects.every(n => n.attrs['aria-pressed'] === 'true'));
+  assert.equal(tree.filter(n => n.attrs.class === 'tb-node-delay').length, 2);
+  assert.ok(!tree.some(n => n.tag === 'table' || /^(tr|td|th|table)( |$)/.test(n.attrs.class || '')));
 });

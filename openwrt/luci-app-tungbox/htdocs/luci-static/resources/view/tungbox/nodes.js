@@ -21,8 +21,7 @@ return view.extend({
 		const targets = singleNode ? [singleNode] : Object.keys(delayCells);
 		targets.forEach(function(name) {
 			if (delayCells[name]) {
-				delayCells[name].innerHTML = '';
-				delayCells[name].textContent = '测速中...';
+				delayCells[name].forEach(function(cell) { cell.textContent = '测速中...'; });
 			}
 		});
 		if (statusBanner && !singleNode) {
@@ -33,8 +32,10 @@ return view.extend({
 				const delays = (res && res.delays) || {};
 				Object.keys(delays).forEach(function(name) {
 					if (delayCells[name]) {
-						delayCells[name].innerHTML = '';
-						delayCells[name].appendChild(self.formatDelay(delays[name]));
+						delayCells[name].forEach(function(cell) {
+							cell.textContent = '';
+							cell.appendChild(self.formatDelay(delays[name]));
+						});
 					}
 				});
 				if (statusBanner && !singleNode) {
@@ -61,45 +62,45 @@ return view.extend({
 
 		const sections = groups.map(function(groupName) {
 			const g = proxies[groupName];
-			return E('div', { class: 'cbi-section' }, [
-				E('h3', {}, groupName + ' (当前: ' + (g.now || '-') + ')'),
-				E('div', { class: 'table' }, [
-					E('div', { class: 'tr table-titles' }, [
-						E('div', { class: 'th left' }, '节点名称'),
-						E('div', { class: 'th left' }, '协议'),
-						E('div', { class: 'th left' }, '延迟'),
-						E('div', { class: 'th right' }, '操作')
-					])
-				].concat(g.all.map(function(nodeName) {
-					const isActive = g.now === nodeName;
+			const selectable = String(g.type || 'Selector').toLowerCase() === 'selector';
+			return E('div', { class: 'tb-node-group' }, [
+				E('div', { class: 'tb-group-heading' }, [
+					E('h3', {}, groupName === 'proxy' ? '代理组' : groupName),
+					E('span', { class: 'tb-group-meta' }, (selectable ? '手动选择' : '自动选择') + ' · ' + g.all.length + ' 个节点')
+				]),
+				E('p', { class: 'tb-group-current' }, '➜ ' + (g.now || '尚未选择')),
+				E('div', { class: 'tb-node-grid' }, g.all.map(function(nodeName) {
+					const active = g.now === nodeName;
 					const meta = proxies[nodeName] || {};
-					const isRealNode = nodeName !== 'auto' && nodeName !== 'direct';
-					const delayEl = E('div', { class: 'td left' }, isRealNode ? '待测速' : '-');
-					if (isRealNode && !delayCells[nodeName]) {
-						delayCells[nodeName] = delayEl;
+					const isGroup = Array.isArray(meta.all);
+					const realNode = !isGroup && !['auto', 'direct', 'reject', 'block'].includes(nodeName.toLowerCase());
+					const delay = E('span', {}, realNode ? '待测速' : '—');
+					if (realNode) {
+						if (!delayCells[nodeName]) delayCells[nodeName] = [];
+						delayCells[nodeName].push(delay);
 					}
-					return E('div', { class: 'tr' }, [
-						E('div', { class: 'td left' }, isActive ? E('strong', {}, nodeName + ' [当前]') : nodeName),
-						E('div', { class: 'td left' }, meta.type || '-'),
-						delayEl,
-						E('div', { class: 'td right', style: 'white-space:nowrap;' }, [
-							isRealNode ? E('button', {
-								class: 'btn cbi-button-neutral',
-								click: () => self.runDelayTest(delayCells, nodeName, statusBanner)
-							}, '测速') : '',
-							isRealNode ? ' ' : '',
-							E('button', {
-								class: 'btn ' + (isActive ? 'cbi-button-neutral' : 'cbi-button-action'),
-								disabled: isActive,
-								click: ui.createHandlerFn(this, function() {
-									return api.selectNode(groupName, nodeName)
-										.then(() => window.location.reload())
-										.catch((err) => ui.addNotification(null, E('p', err.message), 'error'));
-								})
-							}, isActive ? '已选中' : '切换')
-						])
+					const select = ui.createHandlerFn(self, function() {
+						return api.selectNode(groupName, nodeName)
+							.then(() => window.location.reload())
+							.catch(err => ui.addNotification(null, E('p', err.message), 'error'));
+					});
+					return E('div', { class: 'tb-node-tile' + (active ? ' is-selected' : '') }, [
+						E('button', {
+							class: 'tb-node-select', type: 'button',
+							disabled: !selectable, 'aria-pressed': String(active),
+							'aria-label': (selectable ? '选择节点：' : '自动选择节点：') + nodeName,
+							click: active ? function() {} : select
+						}, [
+							E('span', { class: 'tb-node-name', title: nodeName }, nodeName),
+							E('span', { class: 'tb-node-meta' }, (isGroup ? '自动选择' : meta.type || '代理') + (active ? ' · 当前' : ''))
+						]),
+						realNode ? E('button', {
+							class: 'tb-node-delay', type: 'button', title: '点击测速',
+							'aria-label': '测速：' + nodeName,
+							click: () => self.runDelayTest(delayCells, nodeName, statusBanner)
+						}, [delay]) : E('span', { class: 'tb-node-delay' }, [delay])
 					]);
-				})))
+				}))
 			]);
 		});
 
@@ -110,9 +111,28 @@ return view.extend({
 			}, 200);
 		}
 
-		return E('div', { class: 'cbi-map' }, [
+		return E('div', { class: 'cbi-map tb-nodes' }, [
+			E('style', {}, `
+.tb-nodes{--tb-accent:#3265a8;--tb-selected:#edf3fc;--tb-border:#dce1e8;--tb-surface:#fff;--tb-muted:#626b78;color:#2e333d}
+.tb-nodes .tb-node-group{padding:16px;margin-top:16px;border:1px solid var(--tb-border);border-radius:12px;background:var(--tb-surface)}
+.tb-nodes .tb-group-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tb-nodes .tb-group-heading h3{margin:0;font-size:15px;font-weight:700;border:0;padding:0}
+.tb-nodes .tb-group-meta,.tb-nodes .tb-node-meta{color:var(--tb-muted);font-size:11px}
+.tb-nodes .tb-group-current{font-size:12px;color:var(--tb-muted);margin:6px 0 14px;overflow-wrap:anywhere}
+.tb-nodes .tb-node-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tb-nodes .tb-node-tile{display:flex;align-items:center;min-width:0;min-height:46px;border:1px solid var(--tb-border);border-radius:8px;background:var(--tb-surface);overflow:hidden}
+.tb-nodes .tb-node-tile.is-selected{background:var(--tb-selected);border-color:var(--tb-accent);box-shadow:inset 0 0 0 .5px var(--tb-accent)}
+.tb-nodes .tb-node-select{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0;text-align:left;padding:6px 10px;background:none;border:0;border-radius:0;box-shadow:none;color:inherit;cursor:pointer;margin:0;line-height:15px}
+.tb-nodes .tb-node-select:disabled{opacity:1;cursor:default;color:inherit}
+.tb-nodes .tb-node-name{font-size:12px;font-weight:500;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tb-nodes .tb-node-delay{flex-shrink:0;margin:0 8px 0 0;padding:4px;font-size:11px;font-variant-numeric:tabular-nums;background:none;border:0;box-shadow:none;color:var(--tb-muted);white-space:nowrap;line-height:20px}
+.tb-nodes button.tb-node-delay{cursor:pointer}.tb-nodes button.tb-node-delay:hover{background:var(--tb-selected);border-radius:5px}
+.tb-nodes button:focus-visible{outline:2px solid var(--tb-accent);outline-offset:-2px}
+@media(max-width:600px){.tb-nodes .tb-node-grid{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-color-scheme:dark){.tb-nodes{--tb-accent:#91b9ef;--tb-selected:#24364f;--tb-border:#454b55;--tb-surface:#252930;--tb-muted:#b6bfcc;color:#e4e8ef}}
+			`),
 			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;' }, [
-				E('div', {}, [E('h2', { style: 'display:inline;' }, '节点与策略组'), statusBanner]),
+				E('div', {}, [E('h2', { style: 'display:inline;' }, '节点'), statusBanner]),
 				Object.keys(delayCells).length > 0 ? E('button', {
 					class: 'btn cbi-button-action',
 					click: () => self.runDelayTest(delayCells, '', statusBanner)
