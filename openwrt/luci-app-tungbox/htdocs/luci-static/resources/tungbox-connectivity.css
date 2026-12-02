@@ -1,0 +1,32 @@
+/* A native LuCI implementation of the reference's IP/check card layout. */
+.tb-network-widget{margin:12px 0 0;padding:12px;border:1px solid var(--tb-line,#dce4ef);border-radius:8px;background:var(--tb-panel,#fff);color:var(--tb-text,#39465a);min-width:0}
+.tb-network-widget .tb-network-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tb-network-widget .tb-network-panel{margin:0;padding:12px;border:1px solid var(--tb-line,#dce4ef);border-radius:7px;background:var(--tb-soft,#f1f5f9);min-width:0}
+.tb-network-widget .tb-network-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;height:40px;margin:0 0 10px;padding:0 0 8px;border-bottom:2px solid var(--tb-line,#e1e8f0)}
+.tb-network-widget .tb-network-title{font-size:15px!important;font-weight:600!important;line-height:22px!important;margin:0!important;padding:0!important;border:0!important;background:none!important;box-shadow:none!important;width:auto!important}
+.tb-network-widget .tb-network-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tb-network-widget .tb-ip-card,.tb-network-widget .tb-check-card{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:12px;box-sizing:border-box;width:100%;min-width:0;min-height:130px;margin:0;padding:16px 10px 13px;border:1px solid var(--tb-line,#dce4ef);border-radius:7px;background:var(--tb-panel,#fff);box-shadow:none;color:inherit;text-align:center;line-height:20px}
+.tb-network-widget .tb-ip-card{cursor:pointer;font-family:inherit;font-size:13px;height:auto;white-space:normal}
+.tb-network-widget .tb-ip-card:hover{border-color:var(--tb-accent,#5e72e4)}
+.tb-network-widget .tb-card-label{display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px;font-weight:600;line-height:20px;min-height:20px}
+.tb-network-widget .tb-card-label svg{width:17px;height:17px;flex-shrink:0}
+.tb-network-widget .tb-site-baidu svg{color:#3233ef}.tb-network-widget .tb-site-netease svg{color:#e6403b}.tb-network-widget .tb-site-github svg{color:var(--tb-text,#24292e)}.tb-network-widget .tb-site-youtube svg{color:#f32423}
+.tb-network-widget .tb-ip-value{font-size:16px;font-weight:600;line-height:22px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;max-width:100%}
+.tb-network-widget .tb-ip-value.is-error{font-size:13px;color:var(--tb-muted,#74849a);font-weight:400}
+.tb-network-widget .tb-ip-location{font-size:12px;line-height:18px;color:var(--tb-muted,#738299);min-height:18px;overflow-wrap:anywhere;max-width:100%}
+.tb-network-widget .tb-check-metric{display:flex;align-items:baseline;justify-content:center;gap:4px;line-height:28px;min-height:28px}
+.tb-network-widget .tb-check-delay{font-size:23px;line-height:28px;font-weight:700;font-variant-numeric:tabular-nums}
+.tb-network-widget .tb-check-unit{font-size:12px;color:var(--tb-muted,#758399);font-weight:400}
+.tb-network-widget .tb-check-dot{align-self:center;width:6px;height:6px;margin-left:3px;border-radius:50%;background:currentColor;box-shadow:0 0 5px currentColor}
+.tb-network-widget .tb-check-card.is-fast{color:#009b77}.tb-network-widget .tb-check-card.is-medium{color:#ff00bb}.tb-network-widget .tb-check-card.is-slow{color:#dc2626}
+.tb-network-widget .tb-check-card.is-unavailable{color:var(--tb-muted,#7b879a)}.tb-network-widget .tb-check-card.is-unavailable .tb-check-delay{font-size:13px;font-weight:500}.tb-network-widget .tb-check-card .tb-card-label{color:var(--tb-text,#4b4f56)}
+.tb-network-widget .tb-check-chart{height:28px;line-height:0}.tb-network-widget .tb-check-sparkline{width:80px;height:28px;overflow:visible}
+.tb-network-widget .tb-network-tools{display:flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--tb-line,#dce4ef);border-radius:6px;background:var(--tb-panel,#fff)}
+.tb-network-widget .tb-network-tool{display:flex;align-items:center;justify-content:center;width:29px;height:27px;min-height:0;padding:4px;margin:0;border:0!important;border-radius:4px;background:transparent!important;box-shadow:none!important;color:var(--tb-muted,#71839b);cursor:pointer}
+.tb-network-widget .tb-network-tool svg{width:18px;height:18px}
+.tb-network-widget .tb-network-tool[aria-pressed=true]{color:var(--tb-accent,#5286e9);background:var(--tb-soft,#eef4ff)!important}
+.tb-network-widget button:focus-visible{outline:2px solid var(--tb-accent,#5e72e4);outline-offset:2px}
+.tb-network-widget .tb-network-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 2px 0;font-size:12px;line-height:18px;color:var(--tb-muted,#71839b)}
+.tb-network-widget .tb-network-footer a{color:var(--tb-accent,#6393ef);text-decoration:none;font-weight:600}
+@media(max-width:850px){.tb-network-widget .tb-network-columns{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){.tb-network-widget{padding:8px}.tb-network-widget .tb-network-panel{padding:8px}.tb-network-widget .tb-network-grid{gap:7px}.tb-network-widget .tb-ip-card,.tb-network-widget .tb-check-card{padding:13px 6px;min-height:125px;gap:10px}.tb-network-widget .tb-card-label{font-size:12px;gap:4px}.tb-network-widget .tb-ip-value{font-size:13px}.tb-network-widget .tb-network-title{font-size:14px!important}.tb-network-widget .tb-network-heading{gap:4px}.tb-network-widget .tb-network-tool{width:25px}.tb-network-widget .tb-network-tools{gap:0}}

@@ -74,6 +74,8 @@ fn requires_write_role(method: &str) -> bool {
             | "list_connections"
             | "list_logs"
             | "core_info"
+            | "check_site"
+            | "probe_ip"
     )
 }
 
@@ -696,6 +698,12 @@ pub fn dispatch_rpc(
             RpcResponse::ok(json!({ "lines": lines }))
         }
 
+        "probe_ip" => match crate::core_mgr::probe_ip(req.params["provider"].as_str().unwrap_or("")) {
+            Ok(result)=>RpcResponse::ok(result),Err(err)=>RpcResponse::err(err),
+        },
+        "check_site" => match crate::core_mgr::check_site(req.params["target"].as_str().unwrap_or("")) {
+            Ok(result)=>RpcResponse::ok(result),Err(err)=>RpcResponse::err(err),
+        },
         "core_info" => RpcResponse::ok(crate::core_update::info(&state.active_config)),
         "update_core" => match crate::core_update::update(state,applier) {
             Ok(data)=>RpcResponse::ok(data),Err(err)=>RpcResponse::err(err),
@@ -750,7 +758,7 @@ impl RpcService {
         }
         if req.method == "start_read_operation" || req.method == "start_write_operation" {
             let method=req.params["method"].as_str().unwrap_or("").to_string();
-            let allowed=["test_nodes","preview_subscription","preview_rule_set","list_proxies","list_connections","core_info",
+            let allowed=["probe_ip","check_site","test_nodes","preview_subscription","preview_rule_set","list_proxies","list_connections","core_info",
                 "apply_config","save_settings","confirm_task","set_mode","select_node","import_subscription",
                 "update_subscription","refresh_subscription","delete_subscription","refresh_rule_set",
                 "download_rule_set","get_custom_rule_set","save_custom_rule_set","delete_custom_rule_set","update_core"];

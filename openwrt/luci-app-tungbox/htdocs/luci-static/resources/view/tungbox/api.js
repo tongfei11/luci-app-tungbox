@@ -28,6 +28,8 @@ const callGetCustomRuleSet = background('get_custom_rule_set', ['tag'], false);
 const callSaveCustomRuleSet = background('save_custom_rule_set', ['expected_revision', 'tag', 'content'], true);
 const callDeleteCustomRuleSet = background('delete_custom_rule_set', ['expected_revision', 'tag'], true);
 const callDownloadRuleSet = background('download_rule_set', ['tag'], false);
+const callProbeIP = background('probe_ip', ['provider'], false);
+const callCheckSite = background('check_site', ['target'], false);
 const callUpdateCore = background('update_core', [], true);
 const callSaveSettings = background('save_settings', ['expected_revision', 'section', 'values'], true);
 const callListRuleSets = rpc.declare({ object: 'luci.tungbox', method: 'list_rule_sets' });
@@ -65,6 +67,8 @@ function makeIdempotencyKey(prefix) {
 }
 
 return baseclass.extend({
+    getProbeIP: provider => callProbeIP(provider).then(unwrap),
+    checkSite: target => callCheckSite(target).then(unwrap),
     getCustomRuleSet: tag => callGetCustomRuleSet(tag).then(unwrap),
     saveCustomRuleSet: (revision,tag,content) => callSaveCustomRuleSet(revision,tag,content).then(unwrap),
     deleteCustomRuleSet: (revision,tag) => callDeleteCustomRuleSet(revision,tag).then(unwrap),

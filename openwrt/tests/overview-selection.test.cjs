@@ -14,7 +14,7 @@ function setup(overrides={}){
  const active={enabled:true,outbound_mode:'rule',dns_mode:'fakeip',revision:12};
  const api={applyConfig:async(rev,cfg)=>{writes.push(['config',rev,cfg]);return {status:'succeeded'};},selectNode:async(...args)=>writes.push(['node',...args]),getConfig:async()=>({active,revision:13}),showConfirmModal:(task,cb)=>{confirm=cb;},...overrides};
  const win={addEventListener:()=>{},removeEventListener:()=>{},location:{reload:()=>reloads++}};
- const page=new Function('view','ui','api','E','window',source)({extend:o=>o},{createHandlerFn:(_,fn)=>fn,addNotification:(_,el)=>notifications.push(el)},api,E,win);
+ const page=new Function('view','ui','api','E','window','connectivity',source)({extend:o=>o},{createHandlerFn:(_,fn)=>fn,addNotification:(_,el)=>notifications.push(el)},api,E,win,{render:()=>E('section',{class:'tb-network-widget'},[])});
  const tree=walk(page.render([{...active},{active,revision:12},{proxies:{proxy:{all:['auto','美国 03','法国 01'],now:'美国 03'}}},{tungbox_version:'0325',version:'1.13.21'}]));
  const controls=Object.fromEntries(tree.filter(n=>n.attrs.id).map(n=>[n.attrs.id,n]));
  const save=tree.find(n=>n.tag==='button'&&n.children[0]==='保存');
@@ -55,10 +55,10 @@ test('node selection waits for successful network confirmation; timeout never se
 });
 
 
-test('overview exposes configuration before compact diagnostics and shows both component versions',()=>{
+test('overview exposes configuration before the full diagnostic module and shows both component versions',()=>{
  const {tree}=setup();
  const root=tree[0];
- assert.ok(root.children.findIndex(n=>n.attrs?.class==='cbi-section tb-basic-settings')<root.children.findIndex(n=>n.attrs?.class==='tb-connectivity'));
+ assert.ok(root.children.findIndex(n=>n.attrs?.class==='cbi-section tb-basic-settings')<root.children.findIndex(n=>n.attrs?.class==='tb-network-widget'));
  assert.ok(!root.children.some(n=>n.tag==='h2'));
  const versions=tree.find(n=>n.attrs.class==='tb-component-versions');
  assert.match(versions.children.join(''),/TungBox 0325.*sing-box 1.13.21/);

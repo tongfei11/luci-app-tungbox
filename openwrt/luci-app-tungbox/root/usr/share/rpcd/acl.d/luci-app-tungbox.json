@@ -19,7 +19,9 @@
           "start_read_operation",
           "get_operation",
           "get_custom_rule_set",
-          "download_rule_set"
+          "download_rule_set",
+          "check_site",
+          "probe_ip"
         ],
         "luci-rpc": [
           "getHostHints"

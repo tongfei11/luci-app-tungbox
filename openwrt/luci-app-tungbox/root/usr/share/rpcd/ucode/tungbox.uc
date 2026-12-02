@@ -36,6 +36,8 @@ function forward(method, params, role) {
 }
 
 const methods = {
+    probe_ip: {args:{provider:'string'},call:req=>forward('probe_ip',req.args,'read')},
+    check_site: {args:{target:'string'},call:req=>forward('check_site',req.args,'read')},
     get_custom_rule_set: {args:{tag:'string'},call:req=>forward('get_custom_rule_set',req.args,'read')},
     download_rule_set: {args:{tag:'string'},call:req=>forward('download_rule_set',req.args,'read')},
     save_custom_rule_set: {args:{expected_revision:0,tag:'string',content:'string'},call:req=>forward('save_custom_rule_set',req.args,'write')},

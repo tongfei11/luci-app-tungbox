@@ -2,6 +2,7 @@
 'require view';
 'require ui';
 'require view.tungbox.api as api';
+'require view.tungbox.connectivity as connectivity';
 
 return view.extend({
 	load: function() {
@@ -11,44 +12,6 @@ return view.extend({
 			api.listProxies().catch(() => ({ proxies: {} })),
             api.coreInfo()
 		]);
-	},
-
-	runConnectivityCheck: function(container) {
-		container.innerHTML = '';
-		const targets = [
-			{ label: '出口 IP（IPIP）', url: 'https://myip.ipip.net/json' },
-			{ label: '出口 IP（IP.SB）', url: 'https://api.ip.sb/geoip' },
-			{ label: 'Google 连通性', url: 'https://www.gstatic.com/generate_204', mode: 'no-cors' },
-			{ label: 'GitHub 连通性', url: 'https://github.com/favicon.ico', mode: 'no-cors' }
-		];
-
-		targets.forEach(function(item) {
-			const valEl = E('span', {}, '检测中...');
-			container.appendChild(E('div', { class: 'tr' }, [
-				E('div', { class: 'td left' }, item.label),
-				E('div', { class: 'td left' }, valEl)
-			]));
-
-			const started = performance.now();
-            const controller = new AbortController();
-            const timeout = window.setTimeout(() => controller.abort(), 10000);
-			fetch(item.url, { mode: item.mode || 'cors', cache: 'no-store', signal: controller.signal })
-				.then(function(resp) {
-					const ms = Math.round(performance.now() - started);
-					if (item.mode === 'no-cors') {
-						valEl.textContent = '可达 (' + ms + ' ms)';
-						return;
-					}
-					return resp.json().then(function(data) {
-						const ip = (data && (data.ip || (data.data && data.data.ip))) || '未知';
-						const loc = (data && (data.country || (data.data && data.data.location && data.data.location.join(' ')))) || '';
-						valEl.textContent = ip + (loc ? ' (' + loc + ')' : '') + ' · ' + ms + ' ms';
-					});
-				})
-				.catch(function() {
-					valEl.textContent = '不可达 / 超时';
-				}).finally(() => window.clearTimeout(timeout));
-		});
 	},
 
 	render: function(results) {
@@ -144,9 +107,8 @@ return view.extend({
             E('label', { class: 'cbi-value-title', for: id }, title),
             E('div', { class: 'cbi-value-field' }, [control, help ? E('div', { class: 'cbi-value-description' }, help) : ''])
         ]);
-        const probeTable = E('div', { class: 'tb-probes' }, ['出口 IP（IPIP）','出口 IP（IP.SB）','Google','GitHub'].map(label => E('div', { class:'tr' }, [E('div',{class:'td'},label),E('div',{class:'td'},'待检测')])));
         return E('div', { class: 'cbi-map tb-page tb-overview' }, [
-            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0325' }, []),
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0328' }, []),
             st.degraded_reason ? E('div', { class: 'alert-message warning' }, '降级告警：' + st.degraded_reason) : '',
             E('div', { class: 'tb-overview-status', 'aria-label':'当前运行状态' }, [
                 E('strong', {class: st.enabled ? 'tb-running' : ''}, st.enabled ? '透明代理已启用' : '透明代理已停用'),
@@ -161,10 +123,7 @@ return view.extend({
                 field('DNS 解析模式',dnsModeSelect,'tb-dns'),
                 E('div', { class:'tb-save-bar' }, [note,reset,save])
             ]),
-            E('div', { class: 'tb-connectivity' }, [
-                E('button', { type:'button',class:'btn cbi-button-action',click:()=>self.runConnectivityCheck(probeTable), title:'在当前浏览器检测，结果取决于管理终端的设备策略' }, '连通性检测'),
-                probeTable
-            ])
+            connectivity.render()
         ]);
 	},
 

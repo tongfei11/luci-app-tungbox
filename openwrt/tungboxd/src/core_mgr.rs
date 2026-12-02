@@ -232,3 +232,91 @@ fn percent_encode_segment(s: &str) -> String {
     }
     out
 }
+
+
+fn connectivity_target(target: &str) -> Option<&'static str> {
+    match target {
+        "baidu" => Some("https://www.baidu.com/favicon.ico"),
+        "netease" => Some("https://s1.music.126.net/style/favicon.ico"),
+        "github" => Some("https://github.com/favicon.ico"),
+        "youtube" => Some("https://www.youtube.com/favicon.ico"),
+        _ => None,
+    }
+}
+fn connectivity_result(output: &str, success: bool) -> Value {
+    let mut values=output.split_whitespace();
+    let status=values.next().and_then(|v|v.parse::<u16>().ok()).unwrap_or(0);
+    let seconds=values.next().and_then(|v|v.parse::<f64>().ok()).filter(|v|v.is_finite() && *v>=0.0);
+    let tcp=values.next().and_then(|v|v.parse::<f64>().ok()).filter(|v|v.is_finite() && *v>0.0);
+    let tls=values.next().and_then(|v|v.parse::<f64>().ok()).filter(|v|v.is_finite() && *v>0.0);
+    let ok=success && ((200..400).contains(&status) || status==403 || status==404) && seconds.is_some();
+    serde_json::json!({"ok":ok,"latency_ms":tls.or(tcp).or(seconds).map(|s|(s*1000.0).round() as u64),"http_status":status,
+        "error":if ok {None} else if status>=400 {Some(format!("HTTP {status}"))} else {Some("连接失败或超时".into())}})
+}
+/// Only fixed public favicon targets are accepted; never forward arbitrary URLs.
+pub fn check_site(target: &str) -> Result<Value,String> {
+    let url=connectivity_target(target).ok_or_else(||"不支持的检测目标".to_string())?;
+    let output=Command::new("curl").args(["-sSI","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","6","--noproxy","*","-o","/dev/null","-w","%{http_code} %{time_total} %{time_connect} %{time_appconnect}","--",url]).output().map_err(|e|format!("无法执行访问检查：{e}"))?;
+    Ok(connectivity_result(&String::from_utf8_lossy(&output.stdout),output.status.success()))
+}
+#[cfg(test)] mod connectivity_tests {
+    use super::*;
+    #[test] fn probe_requires_successful_http_response_and_finite_timing() {
+        let result=connectivity_result("200 0.1574",true);assert_eq!(result["ok"],true);assert_eq!(result["latency_ms"],157);
+        assert_eq!(connectivity_result("200 0.9 0.1 0.15",true)["latency_ms"],150);
+        assert_eq!(connectivity_result("403 0.2 0.1 0.15",true)["ok"],true);
+        for (text,success) in [("000 6.0",false),("200 NaN",true),("200 -1",true),("malformed",true)] {assert_eq!(connectivity_result(text,success)["ok"],false);}
+    }
+    #[test] fn only_known_targets_can_be_probed() {
+        assert!(connectivity_target("github").is_some());
+        for target in ["http://127.0.0.1","file:///etc/passwd","github;id","", "https://example.com"] {assert!(connectivity_target(target).is_none());assert!(check_site(target).is_err());}
+    }
+}
+
+
+fn ip_probe_url(provider: &str) -> Option<&'static str> {
+    match provider {
+        "pcol"=>Some("https://whois.pconline.com.cn/ipJson.jsp?json=true"),
+        "ipip"=>Some("https://myip.ipip.net/"),
+        "ipsb"=>Some("https://api.ip.sb/geoip"),
+        "ipify"=>Some("https://api.ipify.org/?format=json"),
+        _=>None,
+    }
+}
+fn parse_ip_probe(provider: &str, data: &[u8]) -> Result<Value,String> {
+    if provider=="pcol" {
+        use base64::Engine;
+        return Ok(serde_json::json!({"raw_base64":base64::engine::general_purpose::STANDARD.encode(data),"encoding":"gbk"}));
+    }
+    let text=std::str::from_utf8(data).map_err(|_|"IP 服务返回了无法识别的文本".to_string())?;
+    let (ip,geo)=if provider=="ipip" {
+        let ip=text.split_once("当前 IP：").and_then(|(_,s)|s.split_whitespace().next()).ok_or("IPIP 返回格式异常")?;
+        let geo=text.split_once("来自于：").map(|(_,s)|s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        (ip.to_string(),geo)
+    } else {
+        let doc:Value=serde_json::from_str(text).map_err(|_|"IP 服务返回格式异常")?;
+        let ip=doc["ip"].as_str().ok_or("未返回 IP 地址")?.to_string();
+        let geo=["country","region","city","isp"].iter().filter_map(|key|doc[*key].as_str()).filter(|s|!s.is_empty()).collect::<Vec<_>>().join(" ");
+        (ip,geo)
+    };
+    if ip.parse::<std::net::IpAddr>().is_err() {return Err("IP 服务返回了无效地址".into());}
+    Ok(serde_json::json!({"ip":ip,"geo":geo}))
+}
+pub fn probe_ip(provider: &str) -> Result<Value,String> {
+    let base=ip_probe_url(provider).ok_or_else(||"不支持的 IP 查询来源".to_string())?;
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let url=format!("{base}{}z={nonce}",if base.contains('?'){"&"}else{"?"});
+    let output=Command::new("curl").args(["-fsSL","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","8","--max-filesize","262144","--noproxy","*","-A","Mozilla/5.0 TungBox IP Check","--",&url]).output().map_err(|e|format!("无法查询 IP：{e}"))?;
+    if !output.status.success() {return Err(format!("IP 查询失败或超时：{}",String::from_utf8_lossy(&output.stderr).chars().take(180).collect::<String>()));}
+    parse_ip_probe(provider,&output.stdout)
+}
+#[cfg(test)] mod ip_probe_tests {
+    use super::*;
+    #[test] fn source_parsers_require_real_ip_addresses() {
+        assert_eq!(parse_ip_probe("ipip","当前 IP：203.0.113.7  来自于：中国 安徽 联通".as_bytes()).unwrap()["ip"],"203.0.113.7");
+        assert_eq!(parse_ip_probe("ipsb",br#"{"ip":"2001:db8::1","country":"CN","isp":"test"}"#).unwrap()["geo"],"CN test");
+        assert!(parse_ip_probe("ipify",br#"{"ip":"<script>"}"#).is_err());
+        assert!(ip_probe_url("http://127.0.0.1").is_none());
+        assert!(probe_ip("file:///etc/passwd").is_err());
+    }
+}
