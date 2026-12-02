@@ -90,7 +90,7 @@ return view.extend({
 		const detailBox = E('div', { class: 'cbi-section-descr', style: 'margin-top:8px;' }, '点选列表中的订阅可在此查看详情；点击「切换订阅」提交生效。');
 
 		return E('div', { class: 'cbi-map tb-page' }, [
-            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0325' }, []),
 			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;' }, [
 				E('h2', {}, '订阅管理'),
 				E('button', {

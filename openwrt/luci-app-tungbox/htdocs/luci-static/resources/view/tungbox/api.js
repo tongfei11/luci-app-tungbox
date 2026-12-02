@@ -24,6 +24,11 @@ function background(method, fields, write) {
     };
 }
 
+const callGetCustomRuleSet = background('get_custom_rule_set', ['tag'], false);
+const callSaveCustomRuleSet = background('save_custom_rule_set', ['expected_revision', 'tag', 'content'], true);
+const callDeleteCustomRuleSet = background('delete_custom_rule_set', ['expected_revision', 'tag'], true);
+const callDownloadRuleSet = background('download_rule_set', ['tag'], false);
+const callUpdateCore = background('update_core', [], true);
 const callSaveSettings = background('save_settings', ['expected_revision', 'section', 'values'], true);
 const callListRuleSets = rpc.declare({ object: 'luci.tungbox', method: 'list_rule_sets' });
 const callPreviewRuleSet = background('preview_rule_set', ['tag', 'query', 'offset'], false);
@@ -60,6 +65,11 @@ function makeIdempotencyKey(prefix) {
 }
 
 return baseclass.extend({
+    getCustomRuleSet: tag => callGetCustomRuleSet(tag).then(unwrap),
+    saveCustomRuleSet: (revision,tag,content) => callSaveCustomRuleSet(revision,tag,content).then(unwrap),
+    deleteCustomRuleSet: (revision,tag) => callDeleteCustomRuleSet(revision,tag).then(unwrap),
+    downloadRuleSet: tag => callDownloadRuleSet(tag).then(unwrap),
+    updateCore: () => callUpdateCore().then(unwrap),
     saveSettings: (revision, section, values) => callSaveSettings(revision, section, values).then(unwrap),
     listRuleSets: () => callListRuleSets().then(unwrap),
     previewRuleSet: (tag, query, offset) => callPreviewRuleSet(tag, query || '', offset || 0).then(unwrap),

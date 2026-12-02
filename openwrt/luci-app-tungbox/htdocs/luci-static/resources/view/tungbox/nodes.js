@@ -145,7 +145,7 @@ return view.extend({
 		}
 
 		return E('div', { class: 'cbi-map tb-page tb-nodes' }, [
-            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0325' }, []),
 			E('style', {}, `
 .tb-nodes{--tb-selected:var(--tb-soft);--tb-border:var(--tb-line);--tb-surface:var(--tb-panel)}
 .tb-nodes .tb-node-group{padding:16px;margin-top:16px;border:1px solid var(--tb-border);border-radius:12px;background:var(--tb-surface)}

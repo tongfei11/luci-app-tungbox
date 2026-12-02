@@ -23,17 +23,11 @@ return view.extend({
 		const passInput = E('input', { type: 'password', class: 'cbi-input-text', placeholder: '留空则保持原密码' });
 
 		return E('div', { class: 'cbi-map tb-page' }, [
-            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
-			E('h2', {}, '局域网代理 (HTTP / SOCKS5)'),
-			!st.enabled
-				? E('div', { class: 'alert-message warning' }, '当前透明代理未开启。局域网代理为透明代理开启后的附加功能，请先在「概览」开启透明代理后此端口才会生效。')
-				: E('div', { class: 'alert-message info' }, st.lan_proxy_effective
-					? '局域网代理运行中：终端可填写 HTTP / SOCKS5 代理地址 ' + st.lan_proxy_addr
-					: '透明代理运行中，局域网代理当前未启用。'),
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0325' }, []),
 
 			E('div', { class: 'cbi-section' }, [
 				E('h3', {}, '端口与安全设置'),
-				E('p', { class: 'cbi-section-descr' }, '仅允许监听指定 LAN 地址，禁止监听 0.0.0.0/::，防火墙将显式拒绝来自 WAN 侧的入站连接。'),
+				E('p', { class: 'cbi-section-descr' }, (st.lan_proxy_effective ? '运行地址：' + st.lan_proxy_addr + '。' : !st.enabled ? '保存设置后，需在首页开启主开关才会生效。' : '') + '仅监听指定 LAN 地址，拒绝 WAN 入站。'),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '启用局域网代理'), E('div', { class: 'cbi-value-field' }, enabledCheck)]),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, 'LAN 接口'), E('div', { class: 'cbi-value-field' }, ifaceInput)]),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '监听 LAN IP'), E('div', { class: 'cbi-value-field' }, listenInput)]),
@@ -54,7 +48,11 @@ return view.extend({
 							next.lan_proxy.username = userInput.value.trim();
 							if (passInput.value) next.lan_proxy.password = passInput.value;
 							return api.applyConfig(cfgWrap.revision || 1, next)
-								.then(() => window.location.reload())
+								.then(task => {
+                                    if (task.status === 'awaiting_confirm') api.showConfirmModal(task, () => window.location.reload());
+                                    else if (task.status === 'succeeded') window.location.reload();
+                                    else throw new Error(task.message || '保存未成功');
+                                })
 								.catch((err) => ui.addNotification(null, E('p', err.message), 'error'));
 						})
 					}, '保存并应用')

@@ -36,6 +36,11 @@ function forward(method, params, role) {
 }
 
 const methods = {
+    get_custom_rule_set: {args:{tag:'string'},call:req=>forward('get_custom_rule_set',req.args,'read')},
+    download_rule_set: {args:{tag:'string'},call:req=>forward('download_rule_set',req.args,'read')},
+    save_custom_rule_set: {args:{expected_revision:0,tag:'string',content:'string'},call:req=>forward('save_custom_rule_set',req.args,'write')},
+    delete_custom_rule_set: {args:{expected_revision:0,tag:'string'},call:req=>forward('delete_custom_rule_set',req.args,'write')},
+    update_core: {call:()=>forward('update_core',{},'write')},
     start_read_operation: { args: { method: 'string', params: {} }, call: (req) => forward('start_read_operation', req.args, 'read') },
     start_write_operation: { args: { method: 'string', params: {} }, call: (req) => forward('start_write_operation', req.args, 'write') },
     get_operation: { args: { job_id: 0 }, call: (req) => forward('get_operation', req.args, 'read') },

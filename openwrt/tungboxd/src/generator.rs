@@ -232,21 +232,24 @@ pub fn generate_singbox_config(
         route_rules.push(Value::Object(entry));
     }
 
-    // Private LAN always direct
-    route_rules.push(json!({
-        "ip_is_private": true,
-        "outbound": "direct",
-    }));
-
-    for tag in ["geosite-private", "geosite-cn", "geosite-geolocation-!cn", "geoip-cn"] {
-        route_rules.push(json!({"rule_set": [tag], "outbound": if tag == "geosite-geolocation-!cn" { "proxy" } else { "direct" }}));
+    for standard in crate::rulesets::standard_rules() {
+        let kind = standard["match_type"].as_str().unwrap();
+        let mut rule = Map::new();
+        rule.insert(kind.into(), if kind == "ip_is_private" { json!(true) } else { json!([standard["value"]]) });
+        rule.insert("outbound".into(), standard["outbound"].clone());
+        route_rules.push(Value::Object(rule));
     }
     // Mode changes through Clash API must take precedence over ordinary routing.
     route_rules.insert(3, json!({"clash_mode":"global", "outbound":"proxy"}));
     route_rules.insert(3, json!({"clash_mode":"direct", "outbound":"direct"}));
-    let rule_sets: Vec<Value> = cfg.rule_set_urls.iter().map(|(tag, url)| json!({
+    let mut rule_sets: Vec<Value> = cfg.rule_set_urls.iter().map(|(tag, url)| json!({
         "type":"local", "tag":tag, "format":"binary", "path":crate::rulesets::cache_path(tag, url)
     })).collect();
+
+    for (tag, set) in &cfg.custom_rule_sets {
+        let doc = crate::rulesets::validate_custom(tag, &set.content)?;
+        rule_sets.push(json!({"type":"inline", "tag":tag, "rules":doc["rules"]}));
+    }
 
     let final_outbound = match cfg.outbound_mode {
         OutboundMode::Direct => "direct",

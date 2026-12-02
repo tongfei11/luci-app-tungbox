@@ -1,5 +1,6 @@
 mod config;
 mod core_mgr;
+mod core_update;
 mod generator;
 mod nftables;
 mod rpc;

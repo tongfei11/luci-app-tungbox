@@ -3,184 +3,172 @@
 'require ui';
 'require view.tungbox.api as api';
 
-return view.extend({
-	load: function() {
-		return Promise.all([api.getConfig(), api.listRuleSets()]);
-	},
+function table(headers, rows, empty) {
+    return E('div', { class: 'table' }, [
+        E('div', { class: 'tr table-titles' }, headers.map(label => E('div', { class: 'th left' }, label)))
+    ].concat(rows.length ? rows : [E('div', { class: 'tr' }, [E('div', { class: 'td left', colspan: headers.length }, empty || '暂无内容')])]));
+}
+function row(values) {
+    return E('div', { class: 'tr' }, values.map(value => E('div', { class: 'td left' }, value)));
+}
+function sizeLabel(value) {
+    return value == null ? '—' : value < 1024 ? value + ' B' : (value / 1024).toFixed(1) + ' KB';
+}
+function dateLabel(value) {
+    if (!value) return '—';
+    const date = typeof value === 'number' ? new Date(value * 1000) : new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+function notify(err) { ui.addNotification(null, E('p', err.message || String(err)), 'error'); }
+function button(label, action, kind) {
+    const control = E('button', { type: 'button', class: 'btn ' + (kind || 'cbi-button-action'), click: function() {
+        if (control.disabled) return;
+        control.disabled = true;
+        return Promise.resolve().then(action).catch(notify).finally(() => { control.disabled = false; });
+    } }, label);
+    return control;
+}
+function actions(controls) { return E('div', { class: 'tb-rule-actions', style: 'display:flex;gap:6px;flex-wrap:wrap;' }, controls); }
+function download(file) {
+    const content = file.data_base64 ? Uint8Array.from(atob(file.data_base64), c => c.charCodeAt(0)) : file.content;
+    const url = URL.createObjectURL(new Blob([content], { type: file.mime || 'application/json;charset=utf-8' }));
+    const link = E('a', { href: url, download: file.filename }, []);
+    document.body.appendChild(link);
+    link.click(); link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
-    renderRuleSetBrowser: function(info) {
-        const items = info.items || [];
-        const labels = {};
-        const labelText = item => item.tag+' · '+(item.cached?(item.source==='bundled'?'内置缓存':'已下载缓存'):'未下载');
-        const select = E('select', {class:'cbi-input-select','aria-label':'规则集'}, items.map(item=>E('option',{value:item.tag},item.tag)));
-        const search = E('input',{type:'search',class:'cbi-input-text',placeholder:'搜索域名、IP 或匹配类型','aria-label':'搜索规则'});
-        const status = E('p',{'aria-live':'polite'},'');
-        const body = E('div',{});
-        let offset=0, total=0, request=0, refreshing=false;
-        const previous = E('button',{type:'button',class:'btn',click:()=>{offset=Math.max(0,offset-100);load();}},'上一页');
-        const next = E('button',{type:'button',class:'btn',click:()=>{offset+=100;load();}},'下一页');
-        const refresh = E('button',{type:'button',class:'btn',click:()=>download()},'刷新此规则集');
+return view.extend({
+    load: function() { return Promise.all([api.getConfig(), api.listRuleSets()]); },
+
+    openRuleSetPreview: function(tag) {
+        const search = E('input', { type: 'search', class: 'cbi-input-text', placeholder: '搜索域名、IP 或类型', 'aria-label': '搜索规则集内容' }, []);
+        const body = E('div', { style: 'max-height:420px;overflow:auto;' }, []);
+        const status = E('span', { role: 'status' }, '正在读取…');
+        let offset = 0, total = 0, request = 0;
+        const previous = button('上一页', () => { offset = Math.max(0, offset - 100); return load(); });
+        const next = button('下一页', () => { offset += 100; return load(); });
         const load = function() {
-            const version=++request;
-            status.textContent='正在读取本地规则内容…';
-            return api.previewRuleSet(select.value,search.value.trim(),offset)
-                .then(function(result){
-                    if(version!==request)return;
-                    total=result.total||0;body.textContent='';
-                    if(!result.cached){status.textContent='此地址尚无本地缓存，点击「刷新此规则集」下载。';return;}
-                    status.textContent='本地缓存 · '+total+' 条匹配项'+(total?' · 显示 '+(offset+1)+'–'+Math.min(offset+100,total):'')+'（每页 100 条）';
-                    (result.rows||[]).forEach(row=>body.appendChild(E('div',{style:'display:flex;gap:16px;padding:8px 0;border-bottom:1px solid #ddd;'},[
-                        E('code',{style:'flex:0 0 140px;'},row.type),E('span',{style:'min-width:0;overflow-wrap:anywhere;'},row.value)
-                    ])));
-                    if(!total)body.appendChild(E('p',{},'没有匹配的规则。'));
-                }).catch(function(err){if(version===request){body.textContent='';status.textContent=err.message;}})
-                .finally(function(){if(version===request){previous.disabled=offset===0;next.disabled=offset+100>=total;}});
+            const version = ++request;
+            status.textContent = '正在读取…';
+            return api.previewRuleSet(tag, search.value.trim(), offset).then(function(result) {
+                if (version !== request) return;
+                total = result.total || 0; body.textContent = '';
+                status.textContent = result.cached ? total + ' 条匹配项 · 每页 100 条' : '尚无缓存，请先更新缓存。';
+                body.appendChild(table(['类型', '匹配值'], (result.rows || []).map(item => row([item.type, item.value])), '没有匹配项'));
+            }).catch(function(err) { if (version === request) status.textContent = err.message; })
+                .finally(function() { if (version === request) { previous.disabled = offset === 0; next.disabled = offset + 100 >= total; } });
         };
-        const download = function() {
-            if(refreshing)return;
-            const tag=select.value;refreshing=true;refresh.disabled=true;
-            return api.refreshRuleSet(tag).then(()=>api.listRuleSets()).then(function(data){
-                (data.items||[]).forEach(item=>{if(labels[item.tag])labels[item.tag].textContent=labelText(item);});
-                if(select.value===tag)return load();
-            }).catch(err=>ui.addNotification(null,E('p',err.message),'error'))
-                .finally(function(){refreshing=false;refresh.disabled=false;});
-        };
-        select.addEventListener('change',function(){offset=0;load();});
-        const form=E('form',{submit:function(event){event.preventDefault();offset=0;load();}},[
-            E('div',{style:'display:flex;gap:8px;flex-wrap:wrap;'},[select,search,E('button',{type:'submit',class:'btn'},'搜索'),refresh])
+        ui.showModal('查看规则集 · ' + tag, [
+            E('form', { submit: function(event) { event.preventDefault(); offset = 0; load(); } }, [
+                actions([search, E('button', { type: 'submit', class: 'btn' }, '搜索')])
+            ]), body,
+            E('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap;' }, [status, previous, next, E('button', { type: 'button', class: 'btn', click: ui.hideModal }, '关闭')])
         ]);
-        window.setTimeout(()=>load(),0);
-        return E('div',{class:'cbi-section'},[
-            E('h3',{},'默认规则集内容'),
-            E('p',{},'展示本机 SRS 缓存实际解码的匹配项。地址在「配置 → 规则集」修改；缓存存在不代表代理正在运行。订阅自带规则的完整导入尚未接入。'),
-            E('div',{style:'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;'},items.map(item=>{labels[item.tag]=E('span',{style:'padding:8px;border:1px solid #ddd;border-radius:6px;'},labelText(item));return labels[item.tag];})),
-            form,status,body,E('div',{style:'display:flex;gap:8px;margin-top:12px;'},[previous,next])
-        ]);
+        return load();
     },
 
-	openRuleModal: function(existing, onSave) {
-		const isEdit = !!existing;
-		const typeSelect = E('select', { class: 'cbi-input-select' }, [
-			E('option', { value: 'domain_suffix', selected: (!existing || existing.match_type === 'domain_suffix') || null }, '域名后缀 (domain_suffix)'),
-			E('option', { value: 'domain', selected: (existing && existing.match_type === 'domain') || null }, '完整域名 (domain)'),
-			E('option', { value: 'domain_keyword', selected: (existing && existing.match_type === 'domain_keyword') || null }, '域名关键字 (domain_keyword)'),
-			E('option', { value: 'ip_cidr', selected: (existing && existing.match_type === 'ip_cidr') || null }, '目标 IP CIDR (ip_cidr)'),
-			E('option', { value: 'source_ip_cidr', selected: (existing && existing.match_type === 'source_ip_cidr') || null }, '源设备/网段 CIDR (source_ip_cidr)'),
-			E('option', { value: 'rule_set', selected: (existing && existing.match_type === 'rule_set') || null }, '规则集 (rule_set)')
-		]);
-		const valInput = E('input', {
-			type: 'text',
-			class: 'cbi-input-text',
-			value: existing ? existing.value : '',
-			placeholder: '例如 google.com 或 192.168.1.50/32'
-		});
-		const outSelect = E('select', { class: 'cbi-input-select' }, [
-			E('option', { value: 'proxy', selected: (!existing || existing.outbound === 'proxy') || null }, '代理 (proxy)'),
-			E('option', { value: 'direct', selected: (existing && existing.outbound === 'direct') || null }, '直连 (direct)')
-		]);
+    openRuleSetEditor: function(existing, revision) {
+        const open = function(content) {
+            const tag = E('input', { type: 'text', class: 'cbi-input-text', value: existing ? existing.tag : '', disabled: !!existing || null, placeholder: '例如 my-domains', 'aria-label': '规则集名称' }, []);
+            const editor = E('textarea', { class: 'tb-code-editor', rows: 18, spellcheck: false, 'aria-label': '规则集 JSON 内容' }, content);
+            const status = E('p', { role: 'status', class: 'cbi-value-description' }, '使用 sing-box JSON 源规则集；保存后可在自定义规则中按名称引用。');
+            const save = E('button', { type: 'button', class: 'btn cbi-button-apply', click: function() {
+                if (save.disabled) return;
+                const name = tag.value.trim();
+                try {
+                    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) throw new Error('名称须为 1–64 个字母、数字、下划线或连字符，以字母或数字开头。');
+                    const parsed = JSON.parse(editor.value);
+                    if (!parsed || !Array.isArray(parsed.rules)) throw new Error('内容必须包含 rules 数组。');
+                } catch (err) { status.textContent = '无法保存：' + err.message; return Promise.resolve(); }
+                save.disabled = true; status.textContent = '正在保存…';
+                return api.saveCustomRuleSet(revision, name, editor.value).then(function() {
+                    ui.hideModal(); window.location.reload();
+                }).catch(function(err) { status.textContent = '保存失败：' + err.message; })
+                    .finally(function() { save.disabled = false; });
+            } }, '保存');
+            ui.showModal(existing ? '编辑规则集 · ' + existing.tag : '新建自定义规则集', [
+                E('div', { class: 'tb-rules-editor' }, [
+                    E('style', {}, '.tb-rules-editor{min-width:0}.tb-rules-editor .tb-code-editor{display:block;width:100%;box-sizing:border-box;min-height:320px;padding:12px;font:13px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2;white-space:pre;resize:vertical}.tb-rules-editor .cbi-value{padding:8px 0}.tb-rules-editor .cbi-value-title{width:100px}.tb-rules-editor .cbi-value-field{margin-left:120px}'),
+                    E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '规则集名称'), E('div', { class: 'cbi-value-field' }, tag)]),
+                    editor, status
+                ]),
+                E('div', { class: 'right' }, [E('button', { type: 'button', class: 'btn', click: ui.hideModal }, '取消'), ' ', save])
+            ]);
+        };
+        if (existing) return api.getCustomRuleSet(existing.tag).then(data => open(data.content));
+        open(JSON.stringify({ version: 3, rules: [{ domain_suffix: ['example.com'] }] }, null, 2));
+        return Promise.resolve();
+    },
 
-		ui.showModal(isEdit ? '编辑规则' : '添加规则', [
-			E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '匹配类型'), E('div', { class: 'cbi-value-field' }, typeSelect)]),
-			E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '匹配值'), E('div', { class: 'cbi-value-field' }, valInput)]),
-			E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '目标出站'), E('div', { class: 'cbi-value-field' }, outSelect)]),
-			E('div', { class: 'right', style: 'margin-top:12px;' }, [
-				E('button', { class: 'btn', click: ui.hideModal }, '取消'),
-				' ',
-				E('button', {
-					class: 'btn cbi-button-apply',
-					click: ui.createHandlerFn(this, function() {
-						if (!valInput.value.trim()) {
-							ui.addNotification(null, E('p', '匹配值不能为空'), 'error');
-							return;
-						}
-						return onSave({
-							id: existing ? existing.id : ('rule-' + Date.now()),
-							match_type: typeSelect.value,
-							value: valInput.value.trim(),
-							outbound: outSelect.value,
-							enabled: true
-						}).then(() => ui.hideModal());
-					})
-				}, '保存')
-			])
-		]);
-	},
+    openRuleModal: function(existing, onSave) {
+        const field = (title, control) => E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, title), E('div', { class: 'cbi-value-field' }, control)]);
+        const types = [['domain_suffix','域名后缀'],['domain','完整域名'],['domain_keyword','域名关键字'],['ip_cidr','目标 IP CIDR'],['source_ip_cidr','源设备 / 网段 CIDR'],['rule_set','规则集']];
+        const type = E('select', { class: 'cbi-input-select', 'aria-label': '匹配类型' }, types.map(option => E('option', { value: option[0], selected: (existing ? existing.match_type === option[0] : option[0] === 'domain_suffix') || null }, option[1])));
+        const value = E('input', { type: 'text', class: 'cbi-input-text', value: existing ? existing.value : '', placeholder: '域名、网段或规则集名称', 'aria-label': '匹配值' }, []);
+        const outbound = E('select', { class: 'cbi-input-select', 'aria-label': '目标出站' }, [['proxy','代理'],['direct','直连']].map(option => E('option', { value: option[0], selected: (existing ? existing.outbound === option[0] : option[0] === 'proxy') || null }, option[1])));
+        const status = E('p', { role: 'status' }, '');
+        const save = E('button', { type: 'button', class: 'btn cbi-button-apply', click: function() {
+            if (save.disabled) return;
+            if (!value.value.trim()) { status.textContent = '匹配值不能为空'; return Promise.resolve(); }
+            save.disabled = true;
+            return onSave({ id: existing ? existing.id : 'rule-' + Date.now(), match_type: type.value, value: value.value.trim(), outbound: outbound.value, enabled: existing ? existing.enabled : true })
+                .then(done => { if (done !== false) ui.hideModal(); }).catch(err => { status.textContent = '保存失败：' + err.message; }).finally(() => { save.disabled = false; });
+        } }, '保存');
+        ui.showModal(existing ? '编辑自定义规则' : '添加自定义规则', [field('匹配类型', type), field('匹配值', value), field('目标出站', outbound), status,
+            E('div', { class: 'right' }, [E('button', { type: 'button', class: 'btn', click: ui.hideModal }, '取消'), ' ', save])]);
+    },
 
-	render: function(results) {
-        const cfgWrap = results[0];
-		const self = this;
-		const activeCfg = (cfgWrap && cfgWrap.active) || {};
-		const rules = activeCfg.custom_rules || [];
-
-		const saveRules = function(nextRules) {
-			const next = JSON.parse(JSON.stringify(activeCfg));
-			next.custom_rules = nextRules;
-			return api.applyConfig(cfgWrap.revision || activeCfg.revision || 1, next)
-				.then(() => window.location.reload())
-				.catch((err) => ui.addNotification(null, E('p', err.message), 'error'));
-		};
-
-		return E('div', { class: 'cbi-map tb-page' }, [
-            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
-			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;' }, [
-				E('h2', {}, '规则'),
-				E('button', {
-					class: 'btn cbi-button-action',
-					click: function() {
-						self.openRuleModal(null, function(created) {
-							const copy = rules.slice();
-							copy.push(created);
-							return saveRules(copy);
-						});
-					}
-				}, '＋ 添加规则')
-			]),
-			E('p', { class: 'cbi-section-descr' }, '路由器无法识别远端终端的进程名与进程路径；从桌面端迁移的 process_name/process_path 规则会被自动跳过，建议改为设备策略或源网段规则。'),
-
-			self.renderRuleSetBrowser(results[1] || {}),
-			E('div', { class: 'cbi-section' }, [
-				E('h3', {}, '自定义规则'),
-				E('div', { class: 'table' }, [
-					E('div', { class: 'tr table-titles' }, [
-						E('div', { class: 'th left' }, '类型'),
-						E('div', { class: 'th left' }, '匹配值'),
-						E('div', { class: 'th left' }, '目标出站'),
-						E('div', { class: 'th right' }, '操作')
-					])
-				].concat(rules.length ? rules.map(function(r, idx) {
-					const unsupported = r.match_type === 'process_name' || r.match_type === 'process_path';
-					return E('div', { class: 'tr' }, [
-						E('div', { class: 'td left' }, r.match_type + (unsupported ? ' [路由器不支持，已跳过]' : '')),
-						E('div', { class: 'td left' }, r.value),
-						E('div', { class: 'td left' }, r.outbound),
-						E('div', { class: 'td right', style: 'white-space:nowrap;' }, [
-							E('button', {
-								class: 'btn cbi-button-edit',
-								click: function() {
-									self.openRuleModal(r, function(updated) {
-										const copy = rules.slice();
-										copy[idx] = updated;
-										return saveRules(copy);
-									});
-								}
-							}, '编辑'),
-							' ',
-							E('button', {
-								class: 'btn cbi-button-remove',
-								click: ui.createHandlerFn(this, function() {
-									const copy = rules.slice();
-									copy.splice(idx, 1);
-									return saveRules(copy);
-								})
-							}, '删除')
-						])
-					]);
-				}) : [E('div', { class: 'tr' }, [E('div', { class: 'td left' }, '暂无自定义规则，点击右上角「＋ 添加规则」')])]))
-			])
-		]);
-	},
-
-	handleSaveApply: null,
-	handleSave: null,
-	handleReset: null
+    render: function(results) {
+        const self = this, wrap = results[0] || {}, cfg = wrap.active || {}, info = results[1] || {};
+        const rules = cfg.custom_rules || [], revision = wrap.revision || cfg.revision || 1;
+        const saveRules = function(nextRules) {
+            const next = JSON.parse(JSON.stringify(cfg)); next.custom_rules = nextRules;
+            return api.applyConfig(revision, next).then(function(task) {
+                if (task.status === 'awaiting_confirm') {
+                    ui.hideModal(); api.showConfirmModal(task, () => window.location.reload()); return false;
+                } else if (task.status === 'succeeded') window.location.reload();
+                else throw new Error(task.message || '规则未保存');
+            });
+        };
+        const customRows = rules.map(function(rule, index) {
+            const unsupported = rule.match_type === 'process_name' || rule.match_type === 'process_path';
+            return row([rule.match_type + (unsupported ? '（不支持，已跳过）' : ''), rule.value, rule.outbound,
+                actions([button('编辑', () => self.openRuleModal(rule, updated => { const list = rules.slice(); list[index] = updated; return saveRules(list); }), 'cbi-button-edit'),
+                    button('删除', () => saveRules(rules.filter((_, i) => i !== index)), 'cbi-button-remove')])]);
+        });
+        const standardRows = (info.standard_rules || []).map(item => row([item.label || item.match_type, item.value, item.outbound]));
+        const standardSets = (info.items || []).map(function(item) {
+            const state = E('span', {}, item.cached ? item.source === 'bundled' ? '内置缓存' : '已缓存' : '未缓存');
+            const size = E('span', {}, sizeLabel(item.size == null ? item.bytes : item.size));
+            const updated = E('span', {}, dateLabel(item.updated_at));
+            return row([item.tag, state, size, updated, actions([
+                button('查看', () => self.openRuleSetPreview(item.tag)),
+                button('下载', () => api.downloadRuleSet(item.tag).then(download)),
+                button('更新缓存', () => api.refreshRuleSet(item.tag).then(() => api.listRuleSets()).then(function(data) {
+                    const fresh = (data.items || []).find(candidate => candidate.tag === item.tag);
+                    if (fresh) { state.textContent = fresh.cached ? '已缓存' : '未缓存'; size.textContent = sizeLabel(fresh.size == null ? fresh.bytes : fresh.size); updated.textContent = dateLabel(fresh.updated_at); }
+                }))
+            ])]);
+        });
+        const customSets = (info.custom_items || []).map(item => row([item.tag, dateLabel(item.updated_at), sizeLabel(item.size == null ? item.bytes : item.size), actions([
+            button('编辑', () => self.openRuleSetEditor(item, revision), 'cbi-button-edit'),
+            button('下载', () => api.downloadRuleSet(item.tag).then(download)),
+            button('删除', () => api.deleteCustomRuleSet(revision, item.tag).then(() => window.location.reload()), 'cbi-button-remove')
+        ])]));
+        return E('div', { class: 'cbi-map tb-page tb-rules' }, [
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0325' }, []),
+            E('section', { class: 'cbi-section' }, [
+                E('div', { class: 'tb-section-heading' }, [E('h3', {}, '自定义规则'), button('添加规则', () => self.openRuleModal(null, created => saveRules(rules.concat([created]))))]),
+                table(['类型', '匹配值', '目标出站', '操作'], customRows, '暂无自定义规则')
+            ]),
+            E('section', { class: 'cbi-section' }, [E('h3', {}, '标准规则'), table(['规则', '匹配值', '目标出站'], standardRows, '暂无标准规则')]),
+            E('section', { class: 'cbi-section' }, [E('h3', {}, '标准规则集'), table(['名称', '状态', '文件大小', '更新时间', '操作'], standardSets, '暂无标准规则集')]),
+            E('section', { class: 'cbi-section' }, [
+                E('div', { class: 'tb-section-heading' }, [E('h3', {}, '自定义规则集'), button('新建规则集', () => self.openRuleSetEditor(null, revision))]),
+                table(['名称', '更新时间', '文件大小', '操作'], customSets, '暂无自定义规则集')
+            ])
+        ]);
+    },
+    handleSaveApply: null, handleSave: null, handleReset: null
 });

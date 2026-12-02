@@ -26,24 +26,33 @@ return view.extend({
 		const selfProxy = check(!!cfg.router_self_proxy);
 		const binary = input(core.binary_path || '/usr/bin/sing-box');
 		const proxyFirst = check(core.proxy_first_fetch !== false);
-		const tags = ['geosite-private','geosite-cn','geoip-cn','geosite-geolocation-!cn'];
-		const urls = {}, defaults = {};
-		tags.forEach(function(tag) {
-			defaults[tag] = 'https://raw.githubusercontent.com/SagerNet/' + (tag === 'geoip-cn' ? 'sing-geoip' : 'sing-geosite') + '/rule-set/' + tag + '.srs';
-			urls[tag] = input((cfg.rule_set_urls || {})[tag] || defaults[tag]);
-		});
+        const currentVersion = E('span', {}, coreInfo.installed ? coreInfo.version : '未安装');
+        const updateStatus = E('span', { role:'status','aria-live':'polite',class:'tb-muted' }, '更新来源：当前固件的签名软件源');
+        const updateLog = E('pre', { class:'tb-update-log',hidden:true }, '');
+        let updating = false;
+        const updateButton = E('button', { type:'button',class:'btn cbi-button-action',disabled:coreInfo.update_method !== 'apk' || null,click: function() {
+            if (updating) return Promise.resolve();
+            updating = true;updateButton.disabled = true;updateStatus.textContent = '正在更新 sing-box，请稍候…';
+            updateLog.hidden = true;
+            return api.updateCore().then(function(result) {
+                currentVersion.textContent = result.after || result.before || coreInfo.version;
+                updateStatus.textContent = result.updated ? 'sing-box 已更新：' + result.before + ' → ' + result.after : '软件源中的 sing-box 已是最新版本';
+                updateLog.textContent = result.output || '';
+                updateLog.hidden = !result.output;
+            }).catch(function(err) {
+                updateStatus.textContent = '更新失败：' + err.message;
+                ui.addNotification(null,E('p',updateStatus.textContent),'error');
+            }).finally(function() { updating=false;updateButton.disabled=false; });
+        } }, '更新 sing-box');
 		const sections = [
 			{ id: 'dns', title: 'DNS', fields: [field('国内 DNS', local),field('国外 DNS（经代理）',proxy),field('解析策略',strategy),field('Fake-IP 网段（IPv4）',range)], values: () => ({local_server:local.value.trim(),proxy_server:proxy.value.trim(),strategy:strategy.value,fakeip_range:range.value.trim()}) },
 			{ id: 'tun', title: 'TUN 与接管', fields: [field('透明接管路线',route),field('MTU（默认 1500）',mtu),field('协议栈',stack),field('接管路由器本机流量',selfProxy)], values: () => ({transparent_route_mode:route.value,mtu:Number(mtu.value),stack:stack.value,router_self_proxy:selfProxy.checked}) },
-			{ id: 'rulesets', title: '规则集', fields: [
-				E('p', {}, '四个默认规则集用于私网、国内域名、国内 IP 直连与非中国域名代理。可修改下载地址；启用代理时会下载并校验，失败保留原配置。'),
-				...tags.map(tag => field(tag, urls[tag])),
-				E('button', { type:'button',class:'btn',click: () => tags.forEach(tag => {urls[tag].value = defaults[tag];}) }, '恢复默认地址'),
-				E('p', {}, '恢复默认地址后需保存。已下载内容和逐项刷新在「规则」页查看。')
-			], values: () => Object.fromEntries(tags.map(tag => [tag,urls[tag].value.trim()])) },
-			{ id: 'core', title: 'Core 与系统', fields: [
-				field('当前 Core', E('span', {}, coreInfo.installed ? coreInfo.version + ' · ' + (coreInfo.build_tags || []).join(', ') : '未检测到 sing-box')),
-				field('Core 二进制路径',binary),field('更新资源时代理优先，失败回退直连',proxyFirst)
+			{ id: 'core', title: '组件更新', fields: [
+                field('TungBox 版本',E('span',{},coreInfo.tungbox_version || '未知版本')),
+                field('sing-box 版本',E('div',{class:'tb-inline-controls'},[currentVersion,updateButton])),
+                field('更新状态',E('div',{},[updateStatus, coreInfo.update_method !== 'apk' ? E('div',{class:'cbi-value-description'},'当前安装方式不支持通过 APK 更新。') : '',updateLog])),
+                field('内核功能',E('span',{class:'tb-build-tags'},(coreInfo.build_tags || []).join(' · ') || '未检测到')),
+                field('Core 二进制路径',binary),field('资源下载时代理优先',proxyFirst)
 			], values: () => ({binary_path:binary.value.trim(),proxy_first_fetch:proxyFirst.checked}) }
 		];
 		const tabs = [], panels = [];
@@ -67,7 +76,7 @@ return view.extend({
 					else { throw new Error(task.message || '保存未成功，请检查运行状态'); }
 				}).catch(err=>ui.addNotification(null,E('p',err.message),'error'))
 				.finally(function(){save.disabled=false;});
-			}) }, '保存' + section.title + '配置');
+			}) }, section.id === 'core' ? '保存组件设置' : '保存');
 			tabs.push(E('button', { type:'button',role:'tab',id:'tb-tab-'+section.id,'aria-controls':'tb-panel-'+section.id,'aria-selected':String(index===0),tabindex:index===0?0:-1,
 				click:()=>switchTab(index),keydown:function(event){
 					let next=index;
@@ -77,13 +86,12 @@ return view.extend({
 					event.preventDefault();switchTab(next);tabs[next].focus();
 				} },section.title));
 			panels.push(E('div', { class:'cbi-section',role:'tabpanel',id:'tb-panel-'+section.id,'aria-labelledby':'tb-tab-'+section.id,style:index===0?'':'display:none',hidden:index!==0 ? true : null },[
-				E('h3',{},section.title),...section.fields,E('div',{class:'right',style:'margin-top:16px;'},[save])
+				...section.fields,E('div',{class:'tb-save-bar'},[save])
 			]));
 		});
 		return E('div',{class: 'cbi-map tb-page tb-settings'},[
-            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
-			E('style',{},'.tb-settings [role=tablist]{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid #ccc;margin-bottom:20px}.tb-settings [role=tab]{padding:10px 16px;background:none;border:0;border-bottom:2px solid transparent;cursor:pointer;color:inherit}.tb-settings [role=tab][aria-selected=true]{border-bottom-color:#3265a8;color:#3265a8;font-weight:600}.tb-settings [role=tab]:focus-visible{outline:2px solid #3265a8}.tb-settings [hidden]{display:none!important}.tb-settings input[type=text]{max-width:100%}'),
-			E('h2',{},'配置'),E('div',{role:'tablist','aria-label':'配置分类'},tabs),...panels
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0325' }, []),
+            E('div',{class:'tb-tabs',role:'tablist','aria-label':'配置分类'},tabs),...panels
 		]);
 	},
 	handleSaveApply:null,handleSave:null,handleReset:null

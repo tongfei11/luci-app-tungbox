@@ -64,6 +64,8 @@ fn requires_write_role(method: &str) -> bool {
             | "get_config"
             | "list_rule_sets"
             | "preview_rule_set"
+            | "get_custom_rule_set"
+            | "download_rule_set"
             | "get_task"
             | "list_subscriptions"
             | "preview_subscription"
@@ -135,6 +137,37 @@ pub fn dispatch_rpc(
             }
         }
 
+        "get_custom_rule_set" => {
+            match state.active_config.custom_rule_sets.get(req.params["tag"].as_str().unwrap_or("")) {
+                Some(set) => RpcResponse::ok(json!({"tag":req.params["tag"],"content":set.content})),
+                None => RpcResponse::err("自定义规则集不存在"),
+            }
+        }
+        "download_rule_set" => match crate::rulesets::download(&state.active_config,req.params["tag"].as_str().unwrap_or("")) {
+            Ok(data)=>RpcResponse::ok(data),Err(err)=>RpcResponse::err(err),
+        },
+        "save_custom_rule_set" | "delete_custom_rule_set" => {
+            let tag=req.params["tag"].as_str().unwrap_or("");
+            let mut candidate=state.active_config.clone();
+            if req.params["expected_revision"].as_u64()!=Some(candidate.revision) {return RpcResponse::err("配置已变化，请刷新页面后重试");}
+            if state.pending_task_id.is_some() {return RpcResponse::err("请先确认当前网络变更");}
+            if req.method=="save_custom_rule_set" {
+                let content=req.params["content"].as_str().unwrap_or("");
+                if let Err(err)=crate::rulesets::validate_custom(tag,content) {return RpcResponse::err(err);}
+                candidate.custom_rule_sets.insert(tag.to_string(),crate::config::CustomRuleSet {content:content.into(),updated_at:now_unix()});
+                if let Err(err)=candidate.validate() {return RpcResponse::err(err);}
+                if let Err(err)=crate::rulesets::compile_custom(&candidate.core.binary_path,&state.run_dir,content) {return RpcResponse::err(err);}
+            } else {
+                if candidate.custom_rules.iter().any(|r|r.match_type=="rule_set"&&r.value==tag) {return RpcResponse::err("此规则集仍被自定义规则引用，请先移除引用");}
+                if candidate.custom_rule_sets.remove(tag).is_none() {return RpcResponse::err("自定义规则集不存在");}
+            }
+            let expected=state.active_config.revision;
+            match state.apply_candidate(candidate,expected,None,applier) {
+                Ok(task) if task.status==crate::state::TaskStatus::Succeeded=>RpcResponse::ok(json!({"revision":state.active_config.revision})),
+                Ok(task)=>RpcResponse::err(task.message.unwrap_or_else(||"保存未成功，原配置已保留".into())),
+                Err(err)=>RpcResponse::err(err),
+            }
+        }
         "get_task" => {
             let Some(task_id) = req.params.get("task_id").and_then(|v| v.as_str()) else {
                 return RpcResponse::err("missing params.task_id");
@@ -663,7 +696,10 @@ pub fn dispatch_rpc(
             RpcResponse::ok(json!({ "lines": lines }))
         }
 
-        "core_info" => RpcResponse::ok(json!(inspect_core(&state.active_config.core.binary_path))),
+        "core_info" => RpcResponse::ok(crate::core_update::info(&state.active_config)),
+        "update_core" => match crate::core_update::update(state,applier) {
+            Ok(data)=>RpcResponse::ok(data),Err(err)=>RpcResponse::err(err),
+        },
 
         other => RpcResponse::err(format!("unknown RPC method '{other}'")),
     }
@@ -716,7 +752,8 @@ impl RpcService {
             let method=req.params["method"].as_str().unwrap_or("").to_string();
             let allowed=["test_nodes","preview_subscription","preview_rule_set","list_proxies","list_connections","core_info",
                 "apply_config","save_settings","confirm_task","set_mode","select_node","import_subscription",
-                "update_subscription","refresh_subscription","delete_subscription","refresh_rule_set"];
+                "update_subscription","refresh_subscription","delete_subscription","refresh_rule_set",
+                "download_rule_set","get_custom_rule_set","save_custom_rule_set","delete_custom_rule_set","update_core"];
             if !allowed.contains(&method.as_str()) {return RpcResponse::err("unsupported background operation");}
             let write=requires_write_role(&method);
             if write && (req.method!="start_write_operation" || req.role!="write") {
@@ -872,5 +909,34 @@ mod interaction_tests {
         for method in ["start_read_operation","start_write_operation"] {
             assert!(!service.handle(req(method,json!({"method":"save_settings","params":{}}),false)).ok);
         }
+    }
+}
+
+#[cfg(test)] mod custom_rules_rpc_tests {
+    use super::*;
+    use crate::{config::{CustomRule,CustomRuleSet},state::DryRunApplier};
+    #[test] fn ruleset_rbac_revision_references_and_failed_validation_preserve_config() {
+        let dir=std::env::temp_dir().join(format!("tungbox-custom-rpc-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&dir);
+        let mut state=DaemonState::load(dir.join("data"),dir.join("run")).unwrap();
+        let apply=DryRunApplier::default();
+        let call=|method:&str,params:Value,write:bool,state:&mut DaemonState|dispatch_rpc(RpcRequest{method:method.into(),params,role:if write{"write"}else{"read"}.into()},state,&apply);
+        assert!(!call("update_core",json!({}),false,&mut state).ok);
+        assert!(!call("save_custom_rule_set",json!({}),false,&mut state).ok);
+        let content=r#"{"version":3,"rules":[{"domain_suffix":["example.com"]}]}"#;
+        state.active_config.custom_rule_sets.insert("test".into(),CustomRuleSet{content:content.into(),updated_at:1});
+        assert!(call("get_custom_rule_set",json!({"tag":"test"}),false,&mut state).ok);
+        let export=call("download_rule_set",json!({"tag":"test"}),false,&mut state);
+        assert_eq!(export.data.unwrap()["content"],content);
+        assert!(!call("save_custom_rule_set",json!({"expected_revision":99,"tag":"test","content":content}),true,&mut state).ok);
+        assert!(!call("save_custom_rule_set",json!({"expected_revision":1,"tag":"test","content":"invalid"}),true,&mut state).ok);
+        assert_eq!(state.active_config.custom_rule_sets["test"].content,content);
+        state.active_config.custom_rules.push(CustomRule{id:"1".into(),match_type:"rule_set".into(),value:"test".into(),outbound:"proxy".into(),enabled:false});
+        assert!(!call("delete_custom_rule_set",json!({"expected_revision":1,"tag":"test"}),true,&mut state).ok);
+        state.active_config.custom_rules.clear();
+        assert!(call("delete_custom_rule_set",json!({"expected_revision":1,"tag":"test"}),true,&mut state).ok);
+        let loaded=AppConfig::load_or_default(&dir.join("data/config.json")).unwrap();
+        assert!(!loaded.custom_rule_sets.contains_key("test"));assert_eq!(loaded.revision,2);
+        let _=std::fs::remove_dir_all(dir);
     }
 }

@@ -8,7 +8,8 @@ return view.extend({
 		return Promise.all([
 			api.status(),
 			api.getConfig(),
-			api.listProxies().catch(() => ({ proxies: {} }))
+			api.listProxies().catch(() => ({ proxies: {} })),
+            api.coreInfo()
 		]);
 	},
 
@@ -56,6 +57,7 @@ return view.extend({
 		const cfgWrap = results[1] || {};
 		const activeCfg = cfgWrap.active || {};
 		const proxies = (results[2] && results[2].proxies) || {};
+		const component = results[3] || st.core || {};
 		const mainGroup = Object.assign({ all: [], now: '' }, proxies.proxy || {});
 
 		if (st.pending_task && st.pending_task.status === 'awaiting_confirm') {
@@ -142,33 +144,26 @@ return view.extend({
             E('label', { class: 'cbi-value-title', for: id }, title),
             E('div', { class: 'cbi-value-field' }, [control, help ? E('div', { class: 'cbi-value-description' }, help) : ''])
         ]);
-        const statusCard = (title, value, detail) => E('div', { class: 'tb-status-card' }, [E('span', { class: 'tb-status-label' }, title),E('strong', {}, value),E('small', {}, detail)]);
-
-        const probeTable = E('div', { class: 'table tb-probes' }, ['出口 IP（IPIP）','出口 IP（IP.SB）','Google 连通性','GitHub 连通性'].map(label => E('div', { class:'tr' }, [E('div',{class:'td'},label),E('div',{class:'td'},'待检测')])));
-
+        const probeTable = E('div', { class: 'tb-probes' }, ['出口 IP（IPIP）','出口 IP（IP.SB）','Google','GitHub'].map(label => E('div', { class:'tr' }, [E('div',{class:'td'},label),E('div',{class:'td'},'待检测')])));
         return E('div', { class: 'cbi-map tb-page tb-overview' }, [
-            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
-            E('h2', {}, 'TungBox'),
-            E('p', { class: 'cbi-section-descr' }, '透明代理、节点选择与分流设置。顶部显示当前状态，下方修改保存后生效。'),
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0325' }, []),
             st.degraded_reason ? E('div', { class: 'alert-message warning' }, '降级告警：' + st.degraded_reason) : '',
-            E('div', { class: 'tb-status-grid' }, [
-                statusCard('透明代理', st.enabled ? '已启用' : '已停用', '当前生效配置'),
-                statusCard('出站模式', {rule:'规则模式',global:'全局模式',direct:'直连模式'}[st.outbound_mode] || '未知', '当前节点：' + (mainGroup.now || '未选择')),
-                statusCard('DNS 模式', st.dns_mode === 'fakeip' ? 'Fake-IP' : 'Redir-Host', '修订号：' + (st.active_revision || 1)),
-                statusCard('局域网代理', st.lan_proxy_effective ? '已生效' : '未生效', st.lan_proxy_effective ? st.lan_proxy_addr : st.lan_proxy_configured ? '等待主服务开启' : '未启用')
+            E('div', { class: 'tb-overview-status', 'aria-label':'当前运行状态' }, [
+                E('strong', {class: st.enabled ? 'tb-running' : ''}, st.enabled ? '透明代理已启用' : '透明代理已停用'),
+                E('span', {}, ({rule:'规则模式',global:'全局模式',direct:'直连模式'}[st.outbound_mode] || '未知模式') + ' · ' + (st.dns_mode === 'fakeip' ? 'Fake-IP' : 'Redir-Host')),
+                E('span', {}, '局域网代理：' + (st.lan_proxy_effective ? st.lan_proxy_addr : '未启用')),
+                E('span', { class:'tb-component-versions' }, 'TungBox ' + (component.tungbox_version || '未知版本') + ' · sing-box ' + (component.version || '未安装'))
             ]),
-            E('div', { class: 'cbi-section' }, [
-                E('div', { class: 'tb-section-heading' }, [E('h3', {}, '连通性检测'),E('button', { type:'button',class:'btn cbi-button-action',click:()=>self.runConnectivityCheck(probeTable) }, '开始检测')]),
-                E('p', { class:'cbi-section-descr' }, '检测当前浏览器的出口与连接；结果取决于管理终端的设备策略。'),probeTable
-            ]),
-            E('div', { class: 'cbi-section' }, [
-                E('h3', {}, '基本设置'),
-                field('主开关',enabledCheck,'tb-enabled','启用透明代理。关闭后局域网代理也将停用。'),
+            E('div', { class: 'cbi-section tb-basic-settings' }, [
+                field('主开关',enabledCheck,'tb-enabled'),
                 field('代理节点',nodeSelect,'tb-node'),
                 field('出站模式',modeSelect,'tb-mode'),
-                field('DNS 解析模式',dnsModeSelect,'tb-dns','修改 DNS 或透明接管配置后，需在倒计时内确认网络正常。'),
-                field('当前订阅',E('span',{},st.active_subscription || '未选择'),null),
+                field('DNS 解析模式',dnsModeSelect,'tb-dns'),
                 E('div', { class:'tb-save-bar' }, [note,reset,save])
+            ]),
+            E('div', { class: 'tb-connectivity' }, [
+                E('button', { type:'button',class:'btn cbi-button-action',click:()=>self.runConnectivityCheck(probeTable), title:'在当前浏览器检测，结果取决于管理终端的设备策略' }, '连通性检测'),
+                probeTable
             ])
         ]);
 	},

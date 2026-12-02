@@ -306,7 +306,15 @@ impl CustomRule {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomRuleSet {
+    pub content: String,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default)]
+    pub custom_rule_sets: BTreeMap<String, CustomRuleSet>,
     #[serde(default = "default_rule_set_urls")]
     pub rule_set_urls: BTreeMap<String, String>,
     #[serde(default)]
@@ -359,6 +367,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             rule_set_urls: default_rule_set_urls(),
+            custom_rule_sets: BTreeMap::new(),
             enabled: false,
             outbound_mode: OutboundMode::Rule,
             dns_mode: DnsMode::Fakeip,
@@ -432,6 +441,18 @@ impl AppConfig {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.custom_rule_sets.len() > 32 { return Err("最多支持 32 个自定义规则集".into()); }
+        let mut total_bytes = 0;
+        for (tag, set) in &self.custom_rule_sets {
+            crate::rulesets::validate_custom(tag, &set.content)?;
+            total_bytes += set.content.len();
+        }
+        if total_bytes > 1024 * 1024 { return Err("自定义规则集总大小不能超过 1 MiB".into()); }
+        for rule in &self.custom_rules {
+            if rule.match_type == "rule_set" && !self.rule_set_urls.contains_key(&rule.value) && !self.custom_rule_sets.contains_key(&rule.value) {
+                return Err(format!("规则引用了不存在的规则集：{}", rule.value));
+            }
+        }
         let defaults = default_rule_set_urls();
         if self.rule_set_urls.len() != 4 || self.rule_set_urls.iter().any(|(tag, url)|
             !defaults.contains_key(tag) || !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(char::is_whitespace)) {

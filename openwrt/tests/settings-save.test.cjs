@@ -17,7 +17,7 @@ test('each settings tab submits only its section and preserves other drafts',asy
   const page=new Function('view','ui','api','E',source)({extend:o=>o},{createHandlerFn:(_,fn)=>fn,addNotification(){}},api,E);
   const tree=walk(page.render([{revision:1,active:{}},{}]));
   const tabs=tree.filter(n=>n.attrs.role==='tab');
-  assert.equal(tabs.length,4);
+  assert.deepEqual(tabs.map(n=>n.children[0]),['DNS','TUN 与接管','组件更新']);
   const dns=tree.find(n=>n.attrs.id==='tb-panel-dns');
   assert.ok(!dns.attrs.hidden);
   const tun=tree.find(n=>n.attrs.id==='tb-panel-tun');
@@ -30,5 +30,23 @@ test('each settings tab submits only its section and preserves other drafts',asy
   assert.equal(calls[1].section,'tun');assert.equal(calls[1].revision,2);assert.equal(calls[1].values.mtu,1400);
   tabs[2].attrs.click();
   const panels=tree.filter(n=>n.attrs.role==='tabpanel');assert.equal(panels.filter(n=>!n.hidden).length,1);
-  assert.equal(panels.find(n=>!n.hidden).attrs.id,'tb-panel-rulesets');
+  assert.equal(panels.find(n=>!n.hidden).attrs.id,'tb-panel-core');
+});
+
+
+test('component update button invokes update API and reads back the resulting version',async()=>{
+  let updates=0;
+  const api={updateCore:async()=>{updates++;return {before:'1.13.21',after:'1.13.22',updated:true,output:'Upgrade complete'};}};
+  const page=new Function('view','ui','api','E',source)({extend:o=>o},{createHandlerFn:(_,fn)=>fn,addNotification(){}},api,E);
+  const tree=walk(page.render([{revision:1,active:{}},{installed:true,version:'1.13.21',tungbox_version:'0325',update_method:'apk'}]));
+  const update=tree.find(n=>n.tag==='button'&&n.children[0]==='更新 sing-box');
+  assert.ok(update);await update.attrs.click();assert.equal(updates,1);
+  assert.ok(tree.some(n=>n.textContent==='1.13.22'));
+  assert.ok(tree.some(n=>n.textContent==='Upgrade complete'));
+});
+
+test('unsupported installations cannot offer an enabled update action',()=>{
+  const page=new Function('view','ui','api','E',source)({extend:o=>o},{createHandlerFn:(_,fn)=>fn,addNotification(){}},{},E);
+  const tree=walk(page.render([{active:{}},{installed:true,version:'custom',update_method:'unsupported'}]));
+  assert.equal(tree.find(n=>n.tag==='button'&&n.children[0]==='更新 sing-box').attrs.disabled,true);
 });
