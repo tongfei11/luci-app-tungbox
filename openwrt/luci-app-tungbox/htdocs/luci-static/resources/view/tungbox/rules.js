@@ -162,12 +162,12 @@ return view.extend({
                 E('div', { class: 'tb-section-heading' }, [E('h3', {}, '自定义规则'), button('添加规则', () => self.openRuleModal(null, created => saveRules(rules.concat([created]))))]),
                 table(['类型', '匹配值', '目标出站', '操作'], customRows, '暂无自定义规则')
             ]),
-            E('section', { class: 'cbi-section' }, [E('h3', {}, '标准规则'), table(['规则', '匹配值', '目标出站'], standardRows, '暂无标准规则')]),
-            E('section', { class: 'cbi-section' }, [E('h3', {}, '标准规则集'), table(['名称', '状态', '文件大小', '更新时间', '操作'], standardSets, '暂无标准规则集')]),
             E('section', { class: 'cbi-section' }, [
                 E('div', { class: 'tb-section-heading' }, [E('h3', {}, '自定义规则集'), button('新建规则集', () => self.openRuleSetEditor(null, revision))]),
                 table(['名称', '更新时间', '文件大小', '操作'], customSets, '暂无自定义规则集')
-            ])
+            ]),
+            E('section', { class: 'cbi-section' }, [E('h3', {}, '标准规则'), table(['规则', '匹配值', '目标出站'], standardRows, '暂无标准规则')]),
+            E('section', { class: 'cbi-section' }, [E('h3', {}, '标准规则集'), table(['名称', '状态', '文件大小', '更新时间', '操作'], standardSets, '暂无标准规则集')])
         ]);
     },
     handleSaveApply: null, handleSave: null, handleReset: null

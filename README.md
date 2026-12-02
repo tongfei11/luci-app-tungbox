@@ -2,7 +2,7 @@
 
 TungBox 的 OpenWrt 版本：Rust 管理守护进程 + ucode/rpcd 桥接 + LuCI 前端，使用 sing-box 代理内核。
 
-当前编译版本：`0325`。实现从 TungBox-main 的 `9379841`（0317）迁入；主要开发与联调基线为 OpenWrt 25.12 ARM64 VM。端到端 LAN 转发与其他硬件兼容性仍需验收。
+当前编译版本：`0326`。实现从 TungBox-main 的 `9379841`（0317）迁入；主要开发与联调基线为 OpenWrt 25.12 ARM64 VM。端到端 LAN 转发与其他硬件兼容性仍需验收。
 
 - [最终设计方案](docs/DESIGN_PLAN.md)
 - [开发、构建与 VM 部署说明](openwrt/README.md)

@@ -24,7 +24,7 @@ test('rules show custom rules first and rule sets as lists without loading entri
  let reads=0;const s=setup({previewRuleSet:()=>{reads++;}});
  const root=s.page.render([{active:{custom_rules:[]}},fixture]);
  const headings=walk(root).filter(n=>n.tag==='h3').map(text);
- assert.deepEqual(headings,['自定义规则','标准规则','标准规则集','自定义规则集']);
+ assert.deepEqual(headings,['自定义规则','自定义规则集','标准规则','标准规则集']);
  assert.equal(reads,0);assert.equal(walk(root).filter(n=>n.tag==='textarea').length,0);
  const standard=root.children.find(n=>n.tag==='section'&&n.children[0]?.children[0]==='标准规则集');
  const controls=walk(standard).filter(n=>n.tag==='button').map(text);
