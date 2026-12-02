@@ -98,7 +98,7 @@ return baseclass.extend({
 				window.clearInterval(timer);
 				ui.hideModal();
 				ui.addNotification(null, E('p', '确认超时，路由器后台已自动回滚至上一份可用配置。'), 'warning');
-				if (onDone) onDone();
+				if (onDone) onDone(false);
 			}
 		}, 1000);
 
@@ -113,7 +113,7 @@ return baseclass.extend({
 							window.clearInterval(timer);
 							ui.hideModal();
 							ui.addNotification(null, E('p', '变更已确认并永久提交。'), 'info');
-							if (onDone) onDone();
+							if (onDone) onDone(true);
 						}).catch(function(err) {
 							ui.addNotification(null, E('p', err.message), 'error');
 						});

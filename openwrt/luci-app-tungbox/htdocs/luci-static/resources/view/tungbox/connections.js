@@ -15,7 +15,8 @@ return view.extend({
 		const conns = connData.connections || [];
 		const logs = (results[1] && results[1].lines) || [];
 
-		return E('div', { class: 'cbi-map' }, [
+		return E('div', { class: 'cbi-map tb-page' }, [
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
 			E('h2', {}, '连接与日志'),
 
 			E('div', { class: 'cbi-section' }, [

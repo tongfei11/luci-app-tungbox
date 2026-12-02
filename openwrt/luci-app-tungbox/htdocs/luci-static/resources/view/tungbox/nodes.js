@@ -60,7 +60,28 @@ return view.extend({
             return rank(a) - rank(b) || a.localeCompare(b);
         });
 
-		const delayCells = {};
+		let saving = false;
+        const pending = {};
+        const selectionButtons = {};
+        const saveNote = E('span', { role: 'status', class: 'tb-save-note' }, '选择节点后点击保存生效');
+        const save = E('button', { type:'button',class:'btn cbi-button-apply',disabled:true,click:function() {
+            if (saving) return Promise.resolve();
+            saving = true;
+            save.disabled = true;
+            reset.disabled = true;
+            const entries = Object.entries(pending);
+            Object.values(selectionButtons).flat().forEach(item => { item.button.disabled = true; });
+            return entries.reduce((chain, entry) => chain.then(() => api.selectNode(entry[0],entry[1])).then(() => {
+                proxies[entry[0]].now = entry[1]; delete pending[entry[0]];
+            }), Promise.resolve()).then(() => window.location.reload()).catch(err => {
+                saving = false; reset.disabled = false;
+                saveNote.textContent = '保存失败：' + err.message + '；已成功的选择已保留，可重试剩余选择。';
+                save.disabled = !Object.keys(pending).length;
+                Object.values(selectionButtons).flat().forEach(item => { item.button.disabled = false; });
+            });
+        } },'保存');
+        const reset = E('button',{type:'button',class:'btn cbi-button-reset',click:()=>window.location.reload()},'重置');
+        const delayCells = {};
 		const statusBanner = E('span', { style: 'margin-left:12px;color:#666;' }, '');
 
 		const sections = groups.map(function(groupName) {
@@ -82,21 +103,30 @@ return view.extend({
 						if (!delayCells[nodeName]) delayCells[nodeName] = [];
 						delayCells[nodeName].push(delay);
 					}
-					const select = ui.createHandlerFn(self, function() {
-						return api.selectNode(groupName, nodeName)
-							.then(() => window.location.reload())
-							.catch(err => ui.addNotification(null, E('p', err.message), 'error'));
-					});
+                    const select = function() {
+                        if (nodeName === proxies[groupName].now) delete pending[groupName];
+                        else pending[groupName] = nodeName;
+                        (selectionButtons[groupName] || []).forEach(function(item) {
+                            const selected = item.name === nodeName;
+                            item.button.setAttribute('aria-pressed',String(selected));
+                            item.button.parentNode.classList.toggle('is-selected',selected);
+                        });
+                        save.disabled = !Object.keys(pending).length;
+                        saveNote.textContent = Object.keys(pending).length ? '有未保存的节点选择' : '选择节点后点击保存生效';
+                    };
+                    const button = E('button', {
+                        class:'tb-node-select',type:'button',disabled:!selectable || null,'aria-pressed':String(active),
+                        'aria-label':(selectable ? '选择节点：' : '自动选择节点：') + nodeName,click:select
+                    },[
+                        E('span',{class:'tb-node-name',title:nodeName},nodeName),
+                        E('span',{class:'tb-node-meta'},(isGroup ? '自动选择' : meta.type || '代理') + (active ? ' · 当前生效' : ''))
+                    ]);
+                    if (selectable) {
+                        if (!selectionButtons[groupName]) selectionButtons[groupName] = [];
+                        selectionButtons[groupName].push({name:nodeName,button:button});
+                    }
 					return E('div', { class: 'tb-node-tile' + (active ? ' is-selected' : '') }, [
-						E('button', {
-							class: 'tb-node-select', type: 'button',
-							disabled: !selectable || null, 'aria-pressed': String(active),
-							'aria-label': (selectable ? '选择节点：' : '自动选择节点：') + nodeName,
-							click: active ? function() {} : select
-						}, [
-							E('span', { class: 'tb-node-name', title: nodeName }, nodeName),
-							E('span', { class: 'tb-node-meta' }, (isGroup ? '自动选择' : meta.type || '代理') + (active ? ' · 当前' : ''))
-						]),
+                        button,
 						realNode ? E('button', {
 							class: 'tb-node-delay', type: 'button', title: '点击测速',
 							'aria-label': '测速：' + nodeName,
@@ -114,9 +144,10 @@ return view.extend({
 			}, 200);
 		}
 
-		return E('div', { class: 'cbi-map tb-nodes' }, [
+		return E('div', { class: 'cbi-map tb-page tb-nodes' }, [
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
 			E('style', {}, `
-.tb-nodes{--tb-accent:#3265a8;--tb-selected:#edf3fc;--tb-border:#dce1e8;--tb-surface:#fff;--tb-muted:#626b78;color:#2e333d}
+.tb-nodes{--tb-selected:var(--tb-soft);--tb-border:var(--tb-line);--tb-surface:var(--tb-panel)}
 .tb-nodes .tb-node-group{padding:16px;margin-top:16px;border:1px solid var(--tb-border);border-radius:12px;background:var(--tb-surface)}
 .tb-nodes .tb-group-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .tb-nodes .tb-group-heading h3{margin:0;font-size:15px;font-weight:700;border:0;padding:0}
@@ -132,7 +163,7 @@ return view.extend({
 .tb-nodes button.tb-node-delay{cursor:pointer}.tb-nodes button.tb-node-delay:hover{background:var(--tb-selected);border-radius:5px}
 .tb-nodes button:focus-visible{outline:2px solid var(--tb-accent);outline-offset:-2px}
 @media(max-width:600px){.tb-nodes .tb-node-grid{grid-template-columns:minmax(0,1fr)}}
-@media(prefers-color-scheme:dark){.tb-nodes{--tb-accent:#91b9ef;--tb-selected:#24364f;--tb-border:#454b55;--tb-surface:#252930;--tb-muted:#b6bfcc;color:#e4e8ef}}
+
 			`),
 			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;' }, [
 				E('div', {}, [E('h2', { style: 'display:inline;' }, '节点'), statusBanner]),
@@ -144,7 +175,7 @@ return view.extend({
 			!st.enabled
 				? E('div', { class: 'alert-message info' }, '透明代理当前未开启：你仍可查看节点、预选节点并进行离线 TCP 延迟测速。')
 				: ''
-		].concat(sections.length ? sections : [E('p', {}, '暂无可用代理分组，请先在「订阅」页导入订阅。')]));
+		].concat(sections.length ? sections : [E('p', {}, '暂无可用代理分组，请先在「订阅」页导入订阅。')], [E('div',{class:'tb-save-bar'},[saveNote,reset,save])]));
 	},
 
 	handleSaveApply: null,

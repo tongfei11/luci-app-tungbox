@@ -22,7 +22,8 @@ return view.extend({
 		const userInput = E('input', { type: 'text', class: 'cbi-input-text', value: lp.username || '' });
 		const passInput = E('input', { type: 'password', class: 'cbi-input-text', placeholder: '留空则保持原密码' });
 
-		return E('div', { class: 'cbi-map' }, [
+		return E('div', { class: 'cbi-map tb-page' }, [
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
 			E('h2', {}, '局域网代理 (HTTP / SOCKS5)'),
 			!st.enabled
 				? E('div', { class: 'alert-message warning' }, '当前透明代理未开启。局域网代理为透明代理开启后的附加功能，请先在「概览」开启透明代理后此端口才会生效。')

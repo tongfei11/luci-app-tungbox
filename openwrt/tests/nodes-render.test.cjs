@@ -61,3 +61,17 @@ test('manual proxy group precedes automatic group regardless of API order', () =
   const groups=result.children.filter(n=>n.attrs&&n.attrs.class==='tb-node-group');
   assert.match(text(groups[0]), /代理组/);
 });
+
+test('node selection is staged and saved explicitly', async () => {
+  const writes=[];
+  function dom(tag,attrs={},children=[]) {
+    const n={tag,attrs,children:(Array.isArray(children)?children:[children]).filter(v=>v!=null),disabled:!!attrs.disabled,setAttribute(k,v){this.attrs[k]=v;},classList:{toggle(){}}};
+    n.children.forEach(c=>{if(c&&typeof c==='object')c.parentNode=n;});return n;
+  }
+  const p=new Function('view','ui','api','E','window',source)({extend:o=>o},{createHandlerFn:(_,f)=>f},{selectNode:async(...args)=>writes.push(args)},dom,{setTimeout:()=>{},location:{reload:()=>{}}});
+  const tree=descendants(p.render([{enabled:true},{proxies:{proxy:{type:'Selector',all:['a','b'],now:'a'}}}]));
+  const target=tree.find(n=>n.attrs['aria-label']==='选择节点：b');
+  const save=tree.find(n=>n.tag==='button'&&n.children[0]==='保存');
+  target.attrs.click();assert.deepEqual(writes,[]);assert.equal(save.disabled,false);assert.equal(target.attrs['aria-pressed'],'true');
+  await save.attrs.click();assert.deepEqual(writes,[['proxy','b']]);
+});

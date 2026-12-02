@@ -158,7 +158,8 @@ return view.extend({
 			]);
 		});
 
-		return E('div', { class: 'cbi-map' }, [
+		return E('div', { class: 'cbi-map tb-page' }, [
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
 			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;' }, [
 				E('h2', {}, '设备管理'),
 				E('button', {

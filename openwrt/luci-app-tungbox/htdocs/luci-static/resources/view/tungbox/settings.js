@@ -80,7 +80,8 @@ return view.extend({
 				E('h3',{},section.title),...section.fields,E('div',{class:'right',style:'margin-top:16px;'},[save])
 			]));
 		});
-		return E('div',{class:'cbi-map tb-settings'},[
+		return E('div',{class: 'cbi-map tb-page tb-settings'},[
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0324' }, []),
 			E('style',{},'.tb-settings [role=tablist]{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid #ccc;margin-bottom:20px}.tb-settings [role=tab]{padding:10px 16px;background:none;border:0;border-bottom:2px solid transparent;cursor:pointer;color:inherit}.tb-settings [role=tab][aria-selected=true]{border-bottom-color:#3265a8;color:#3265a8;font-weight:600}.tb-settings [role=tab]:focus-visible{outline:2px solid #3265a8}.tb-settings [hidden]{display:none!important}.tb-settings input[type=text]{max-width:100%}'),
 			E('h2',{},'配置'),E('div',{role:'tablist','aria-label':'配置分类'},tabs),...panels
 		]);
