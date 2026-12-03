@@ -187,6 +187,16 @@ fn forward_allow_rules(cfg: &AppConfig) -> String {
     format!("iifname \"{}\" accept comment \"tungbox-forward\"\noifname \"{}\" accept comment \"tungbox-forward\"\n", cfg.tun.interface_name, cfg.tun.interface_name)
 }
 
+fn allow_tun_forwarding(cfg: &AppConfig) -> Result<(), String> {
+    std::fs::create_dir_all(std::path::Path::new(FORWARD_INCLUDE).parent().unwrap()).map_err(|e|e.to_string())?;
+    std::fs::write(FORWARD_INCLUDE, forward_allow_rules(cfg)).map_err(|e|e.to_string())?;
+    for direction in ["iifname", "oifname"] {
+        let result = Command::new("nft").args(["insert","rule","inet","fw4","forward",direction,cfg.tun.interface_name.as_str(),"accept","comment","\"tungbox-forward\""]).output().map_err(|e|e.to_string())?;
+        if !result.status.success() { return Err(format!("fw4 integration failed: {}",String::from_utf8_lossy(&result.stderr).trim())); }
+    }
+    Ok(())
+}
+
 fn remove_managed_routes() {
     let _ = std::fs::remove_file(FORWARD_INCLUDE);
     // Delete only the runtime rules carrying our ownership comment.
@@ -252,6 +262,7 @@ pub fn apply_managed_routes(cfg: &AppConfig) -> Result<(), String> {
     remove_auto_guards();
     if !cfg.enabled { return Ok(()); }
     if cfg.transparent_route_mode == TransparentRouteMode::AutoRedirect {
+        allow_tun_forwarding(cfg)?;
         let rules=auto_guard_rules(cfg);
         std::fs::create_dir_all(std::path::Path::new(AUTO_INCLUDE).parent().unwrap()).map_err(|e|e.to_string())?;
         std::fs::write(AUTO_INCLUDE,&rules).map_err(|e|e.to_string())?;
@@ -267,8 +278,6 @@ pub fn apply_managed_routes(cfg: &AppConfig) -> Result<(), String> {
             return Err("routing rule priority 8990 is already in use".into());
         }
     }
-    std::fs::create_dir_all(std::path::Path::new(FORWARD_INCLUDE).parent().unwrap()).map_err(|e|e.to_string())?;
-    std::fs::write(FORWARD_INCLUDE, forward_allow_rules(cfg)).map_err(|e|e.to_string())?;
     std::fs::write(ROUTE_OWNER,&cfg.tun.interface_name).map_err(|e|e.to_string())?;
     for family in ["-4", "-6"] {
         for args in [vec![family,"route","add","default","dev",cfg.tun.interface_name.as_str(),"table","100","proto","99"],vec![family,"rule","add","priority","8990","fwmark","1","lookup","100"]] {
@@ -276,11 +285,7 @@ pub fn apply_managed_routes(cfg: &AppConfig) -> Result<(), String> {
             if !result.status.success() { return Err(format!("policy routing failed: {}",String::from_utf8_lossy(&result.stderr).trim())); }
         }
     }
-    for direction in ["iifname", "oifname"] {
-        let result = Command::new("nft").args(["insert","rule","inet","fw4","forward",direction,cfg.tun.interface_name.as_str(),"accept","comment","\"tungbox-forward\""]).output().map_err(|e|e.to_string())?;
-        if !result.status.success() { return Err(format!("fw4 integration failed: {}",String::from_utf8_lossy(&result.stderr).trim())); }
-    }
-    Ok(())
+    allow_tun_forwarding(cfg)
 }
 
 /// Apply nftables ruleset on Linux/OpenWrt.

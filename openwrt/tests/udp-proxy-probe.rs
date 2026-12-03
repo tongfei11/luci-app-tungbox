@@ -5,6 +5,24 @@ use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::time::Duration;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--direct") {
+        let target: SocketAddr = args.get(2).ok_or("missing STUN address")?.parse()?;
+        let socket = UdpSocket::bind("0.0.0.0:0")?;
+        socket.set_read_timeout(Some(Duration::from_secs(8)))?;
+        let transaction = *b"tungbox-0331";
+        let mut packet = vec![0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42];
+        packet.extend_from_slice(&transaction);
+        socket.send_to(&packet, target)?;
+        let mut response = [0; 2048];
+        let (length, source) = socket.recv_from(&mut response)?;
+        if source != target || length < 20 || response[..2] != [1, 1]
+            || response[4..8] != [0x21, 0x12, 0xa4, 0x42]
+            || response[8..20] != transaction {
+            return Err("invalid transparent STUN response".into());
+        }
+        println!("PASS: transparent UDP returned a matching STUN binding response");
+        return Ok(());
+    }
     let proxy: SocketAddr = args.get(1).ok_or("missing proxy")?.parse()?;
     let target: SocketAddr = args.get(2).ok_or("missing STUN address")?.parse()?;
     let std::net::IpAddr::V4(dest) = target.ip() else { return Err("STUN target must be IPv4".into()); };
