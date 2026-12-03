@@ -1,4 +1,4 @@
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -63,7 +63,7 @@ pub fn redact_url(url: &str) -> String {
     }
 }
 
-/// Parse sing-box JSON, Base64-encoded JSON, or Clash YAML into normalized sing-box outbounds.
+/// Parse sing-box JSON, Clash YAML, or plain/Base64 URI lists into sing-box outbounds.
 /// Security boundary: only extracts supported proxy outbound definitions; never imports
 /// listen addresses, file paths, or Clash API settings from untrusted subscriptions.
 pub fn preview_import(raw: &str) -> Result<ImportPreview, String> {
@@ -79,7 +79,7 @@ pub fn preview_import(raw: &str) -> Result<ImportPreview, String> {
         }
     }
 
-    // 2. Base64-encoded sing-box JSON or Clash YAML
+    // 2. Base64-encoded sing-box JSON, Clash YAML, or URI list
     if let Some(decoded) = try_decode_base64(trimmed) {
         let dt = decoded.trim();
         if dt.starts_with('{') {
@@ -92,6 +92,9 @@ pub fn preview_import(raw: &str) -> Result<ImportPreview, String> {
                 return convert_clash_yaml(&yaml_val, "base64-clash-yaml");
             }
         }
+        if dt.lines().any(|line| line.contains("://")) {
+            return convert_uri_list(dt, "base64-uri-list");
+        }
     }
 
     // 3. Clash YAML
@@ -101,13 +104,140 @@ pub fn preview_import(raw: &str) -> Result<ImportPreview, String> {
         }
     }
 
-    Err("unsupported subscription format (expected sing-box JSON, Base64 JSON, or Clash YAML)"
+    if trimmed.lines().any(|line| line.contains("://")) {
+        return convert_uri_list(trimmed, "uri-list");
+    }
+
+    Err("unsupported subscription format (expected sing-box JSON, Clash YAML, or plain/Base64 URI list)"
         .to_string())
+}
+
+fn decode_uri_component(input: &str) -> Result<String, String> {
+    let mut bytes = Vec::with_capacity(input.len());
+    let mut remaining = input.as_bytes().iter().copied();
+    while let Some(byte) = remaining.next() {
+        if byte == b'%' {
+            let high = remaining.next().and_then(|v| (v as char).to_digit(16));
+            let low = remaining.next().and_then(|v| (v as char).to_digit(16));
+            match (high, low) {
+                (Some(high), Some(low)) => bytes.push((high * 16 + low) as u8),
+                _ => return Err("invalid URI percent encoding".to_string()),
+            }
+        } else {
+            bytes.push(byte);
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| "invalid URI UTF-8".to_string())
+}
+
+fn convert_uri_list(raw: &str, format: &str) -> Result<ImportPreview, String> {
+    let mut outbounds = Vec::new();
+    let mut skipped = Vec::new();
+    for (index, line) in raw.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let name = format!("URI entry {}", index + 1);
+        match parse_anytls_uri(line, &name) {
+            Ok(outbound) => outbounds.push(outbound),
+            Err(reason) => skipped.push(SkippedEntry { name, reason }),
+        }
+    }
+    if outbounds.is_empty() {
+        return Err("no supported proxy nodes found in URI subscription".to_string());
+    }
+    Ok(ImportPreview {
+        format: format.to_string(),
+        node_count: outbounds.len(),
+        protocols: BTreeMap::from([("anytls".to_string(), outbounds.len())]),
+        skipped,
+        outbounds,
+    })
+}
+
+fn parse_anytls_uri(raw: &str, default_name: &str) -> Result<Value, String> {
+    let (scheme, rest) = raw
+        .split_once("://")
+        .ok_or_else(|| "invalid proxy URI".to_string())?;
+    if !scheme.eq_ignore_ascii_case("anytls") {
+        return Err("unsupported proxy URI scheme".to_string());
+    }
+    let (rest, fragment) = rest.split_once('#').unwrap_or((rest, ""));
+    let name = decode_uri_component(fragment)?;
+    let (authority, query) = rest.split_once('?').unwrap_or((rest, ""));
+    // Accept the conventional empty path, but no arbitrary path or userinfo delimiter.
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    let (password, address) = authority
+        .split_once('@')
+        .ok_or_else(|| "missing URI password".to_string())?;
+    let password = decode_uri_component(password)?;
+    if password.is_empty() {
+        return Err("empty URI password".to_string());
+    }
+    let (server, port) = if let Some(ipv6) = address.strip_prefix('[') {
+        let (server, tail) = ipv6
+            .split_once(']')
+            .ok_or_else(|| "invalid IPv6 address".to_string())?;
+        server
+            .parse::<std::net::Ipv6Addr>()
+            .map_err(|_| "invalid IPv6 address".to_string())?;
+        (server, tail.strip_prefix(':').unwrap_or(""))
+    } else {
+        let (server, port) = address
+            .split_once(':')
+            .ok_or_else(|| "missing URI port".to_string())?;
+        if server.is_empty()
+            || server.chars().any(|c| c.is_whitespace() || c.is_control() || "/@[]%\\".contains(c))
+        {
+            return Err("invalid URI server".to_string());
+        }
+        (server, port)
+    };
+    let port = if !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit()) {
+        port.parse::<u16>().ok().filter(|port| *port > 0)
+    } else {
+        None
+    }
+    .ok_or_else(|| "invalid URI port".to_string())?;
+
+    let mut tls = Map::new();
+    tls.insert("enabled".to_string(), json!(true));
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode_uri_component(key)?;
+        let value = decode_uri_component(value)?;
+        match key.as_str() {
+            "sni" if !value.is_empty() => {
+                tls.insert("server_name".to_string(), json!(value));
+            }
+            "insecure" | "allowInsecure" => {
+                let insecure = match value.to_ascii_lowercase().as_str() {
+                    "1" | "true" => true,
+                    "0" | "false" => false,
+                    _ => return Err("invalid URI insecure flag".to_string()),
+                };
+                tls.insert("insecure".to_string(), json!(insecure));
+            }
+            "fp" if !value.is_empty() => {
+                tls.insert("utls".to_string(), json!({"enabled":true,"fingerprint":value}));
+            }
+            "alpn" if !value.is_empty() => {
+                let alpn: Vec<_> = value.split(',').map(str::trim).filter(|v| !v.is_empty()).collect();
+                tls.insert("alpn".to_string(), json!(alpn));
+            }
+            _ => {} // Never copy arbitrary subscription settings into the outbound.
+        }
+    }
+    Ok(json!({
+        "type":"anytls", "tag":if name.is_empty() { default_name } else { &name },
+        "server":server, "server_port":port, "password":password, "tls":tls
+    }))
 }
 
 fn try_decode_base64(input: &str) -> Option<String> {
     let compact: String = input.chars().filter(|c| !c.is_whitespace()).collect();
-    for engine in [&STANDARD, &URL_SAFE, &URL_SAFE_NO_PAD] {
+    for engine in [&STANDARD, &STANDARD_NO_PAD, &URL_SAFE, &URL_SAFE_NO_PAD] {
         if let Ok(bytes) = engine.decode(&compact) {
             if let Ok(text) = String::from_utf8(bytes) {
                 return Some(text);
@@ -601,4 +731,66 @@ pub fn load_subscription_outbounds(data_dir: &Path, sub_id: &str) -> Result<Vec<
     let raw = fs::read_to_string(&path)
         .map_err(|e| format!("read subscription outbounds '{sub_id}' failed: {e}"))?;
     serde_json::from_str(&raw).map_err(|e| format!("parse outbounds failed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imports_plain_anytls_uri_with_encoded_fields_and_ipv6() {
+        let preview = preview_import("anytls://p%40ss%3Aword@[2001:db8::1]:443?sni=tls.example&insecure=1&fp=chrome&alpn=h2%2Chttp%2F1.1&listen=0.0.0.0#%E6%B5%8B%E8%AF%95%20Node").unwrap();
+        assert_eq!(preview.format, "uri-list");
+        assert_eq!(preview.node_count, 1);
+        assert_eq!(preview.protocols.get("anytls"), Some(&1));
+        assert_eq!(preview.outbounds[0], json!({
+            "type":"anytls", "tag":"测试 Node", "server":"2001:db8::1",
+            "server_port":443, "password":"p@ss:word",
+            "tls":{"enabled":true,"server_name":"tls.example","insecure":true,
+                "utls":{"enabled":true,"fingerprint":"chrome"},"alpn":["h2","http/1.1"]}
+        }));
+    }
+
+    #[test]
+    fn imports_base64_anytls_uri_lists() {
+        let raw = "anytls://secret@proxy.example:8443?insecure=0#One\nanytls://secret@proxy.example:443#Two";
+        for encoded in [STANDARD.encode(raw), STANDARD_NO_PAD.encode(raw), URL_SAFE_NO_PAD.encode(raw)] {
+            let preview = preview_import(&encoded).unwrap();
+            assert_eq!(preview.format, "base64-uri-list");
+            assert_eq!(preview.node_count, 2);
+            assert_eq!(preview.outbounds[0]["tls"]["insecure"], false);
+        }
+    }
+
+    #[test]
+    fn mixed_uri_lists_report_skipped_without_disclosing_credentials() {
+        let raw = "anytls://secret@proxy.example:443#Good\nvless://private@other.example:443#Other\nanytls://secret@proxy.example:0#Bad\n{\"inbounds\":[{\"listen\":\"0.0.0.0\"}]}";
+        let preview = preview_import(raw).unwrap();
+        assert_eq!(preview.node_count, 1);
+        assert_eq!(preview.skipped.len(), 3);
+        let skipped = serde_json::to_string(&preview.skipped).unwrap();
+        assert!(!skipped.contains("private"));
+        assert!(!skipped.contains("secret"));
+        assert!(preview.outbounds[0].get("inbounds").is_none());
+    }
+
+    #[test]
+    fn rejects_invalid_anytls_credentials_ports_and_addresses() {
+        for raw in [
+            "anytls://@proxy.example:443", "anytls://secret@proxy.example:0",
+            "anytls://secret@proxy.example:65536", "anytls://secret@proxy.example:abc",
+            "anytls://secret@proxy.example:-1", "anytls://secret@proxy.example:+443",
+            "anytls://secret@proxy.example", "anytls://secret@:443",
+            "anytls://secret@2001:db8::1:443", "anytls://secret@[invalid]:443",
+            "anytls://%XX@proxy.example:443", "anytls://secret@proxy.example:443/path",
+        ] {
+            assert!(preview_import(raw).is_err(), "invalid URI accepted");
+        }
+    }
+
+    #[test]
+    fn preserves_json_and_yaml_imports() {
+        assert_eq!(preview_import(r#"{"inbounds":[{"type":"http"}],"outbounds":[{"type":"anytls","tag":"A","server":"example.com","server_port":443,"password":"secret"}]}"#).unwrap().node_count, 1);
+        assert_eq!(preview_import("proxies:\n  - name: A\n    type: anytls\n    server: example.com\n    port: 443\n    password: secret").unwrap().node_count, 1);
+    }
 }

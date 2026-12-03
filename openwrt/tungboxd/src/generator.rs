@@ -41,7 +41,7 @@ pub fn generate_singbox_config(
     inbounds.push(json!({
         "type": "direct",
         "tag": "dns-in",
-        "listen": "127.0.0.1",
+        "listen": "::",
         "listen_port": cfg.dns.listen_port,
     }));
 
@@ -298,4 +298,16 @@ fn strip_dns_scheme(input: &str) -> String {
         .next()
         .unwrap_or("1.1.1.1")
         .to_string()
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    #[test]
+    fn redirected_dns_accepts_lan_packets() {
+        let cfg = AppConfig::default();
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        let dns = doc["inbounds"].as_array().unwrap().iter().find(|v|v["tag"]=="dns-in").unwrap();
+        assert_eq!(dns["listen"], "::");
+    }
 }

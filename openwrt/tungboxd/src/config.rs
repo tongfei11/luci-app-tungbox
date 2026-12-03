@@ -458,6 +458,11 @@ impl AppConfig {
             !defaults.contains_key(tag) || !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(char::is_whitespace)) {
             return Err("four known rule sets with HTTP(S) URLs are required".into());
         }
+        for interface in [&self.tun.interface_name, &self.lan_proxy.interface] {
+            if interface.is_empty() || interface.len() > 15 || !interface.chars().all(|c|c.is_ascii_alphanumeric() || "_-.".contains(c)) {
+                return Err("invalid network interface name".into());
+            }
+        }
         if self.tun.mtu < 576 || self.tun.mtu > 9000 {
             return Err(format!("invalid TUN MTU {}, expected 576..=9000", self.tun.mtu));
         }

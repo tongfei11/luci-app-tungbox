@@ -235,7 +235,7 @@ return baseclass.extend({
         modeButton=E('button',{type:'button',class:'tb-network-tool','aria-label':mode==='router'?'切换为浏览器检测':'切换为路由器检测','aria-pressed':String(mode==='router'),title:'当前：'+(mode==='router'?'路由器':'浏览器')+'检测，点击切换'},[svgIcon(mode==='router'?'router':'globe')]);
         modeButton.addEventListener('click',switchMode);
         const root=E('div',{class:'tb-network-widget'},[
-            E('link',{rel:'stylesheet',href:'/luci-static/resources/tungbox-connectivity.css?v=0328'},[]),
+            E('link',{rel:'stylesheet',href:'/luci-static/resources/tungbox-connectivity.css?v=0330'},[]),
             E('div',{class:'tb-network-columns'},[
                 E('section',{class:'tb-network-panel'},[E('div',{class:'tb-network-heading'},[E('h3',{class:'tb-network-title'},'IP 地址')]),ipGrid]),
                 E('section',{class:'tb-network-panel'},[E('div',{class:'tb-network-heading'},[

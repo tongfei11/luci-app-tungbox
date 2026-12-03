@@ -73,6 +73,57 @@ pub fn parse_singbox_version_output(binary_path: &str, text: &str) -> CoreInfo {
     }
 }
 
+/// Build a minimal DNS query for the given absolute name (A record, class IN).
+fn dns_query_bytes(name: &str, id: u16) -> Vec<u8> {
+    let mut out = Vec::with_capacity(32);
+    out.extend_from_slice(&id.to_be_bytes());
+    out.extend_from_slice(&[0x01, 0x00]); // standard query, recursion desired
+    out.extend_from_slice(&[0x00, 0x01]); // questions: 1
+    out.extend_from_slice(&[0x00; 6]); // answers/ns/arcount: 0
+    for label in name.split('.').filter(|l| !l.is_empty()) {
+        out.push(label.len() as u8);
+        out.extend_from_slice(label.as_bytes());
+    }
+    out.push(0);
+    out.extend_from_slice(&[0x00, 0x01]); // QTYPE=A
+    out.extend_from_slice(&[0x00, 0x01]); // QCLASS=IN
+    out
+}
+
+/// Verify the Core DNS inbound actually answers, not just that the process/API is up.
+/// The probe asks for a `.lan` name: sing-box routes those to local dnsmasq, so a
+/// response (even NXDOMAIN) proves the listener + resolution chain works without
+/// depending on the (possibly unreachable) proxy node.
+pub fn dns_inbound_ready(dns_port: u16, budget: Duration) -> bool {
+    use std::net::UdpSocket;
+    let socket = match UdpSocket::bind("127.0.0.1:0") {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let deadline = Instant::now() + budget;
+    let query = dns_query_bytes("tungbox-readycheck.lan", 0x5442);
+    while Instant::now() < deadline {
+        let _ = socket.set_write_timeout(Some(Duration::from_millis(300)));
+        let _ = socket.set_read_timeout(Some(Duration::from_millis(500)));
+        let reply = socket
+            .send_to(&query, ("127.0.0.1", dns_port))
+            .and_then(|_| {
+                let mut buf = [0u8; 512];
+                socket.recv(&mut buf).map(|n| (buf, n))
+            })
+            .map(|(buf, n)| {
+                // DNS response: matching transaction ID, QR flag set.
+                n >= 12 && buf[0..2] == [0x54, 0x42] && buf[2] & 0x80 != 0
+            })
+            .unwrap_or(false);
+        if reply {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    false
+}
+
 /// Run `sing-box check -c <config_path>` before applying configuration.
 pub fn validate_singbox_config(binary_path: &str, config_path: &Path) -> Result<(), String> {
     let output = Command::new(binary_path)
@@ -259,6 +310,28 @@ pub fn check_site(target: &str) -> Result<Value,String> {
     let output=Command::new("curl").args(["-sSI","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","6","--noproxy","*","-o","/dev/null","-w","%{http_code} %{time_total} %{time_connect} %{time_appconnect}","--",url]).output().map_err(|e|format!("无法执行访问检查：{e}"))?;
     Ok(connectivity_result(&String::from_utf8_lossy(&output.stdout),output.status.success()))
 }
+#[cfg(test)] mod dns_probe_tests {
+    use super::*;
+    #[test] fn query_is_well_formed() {
+        let q = dns_query_bytes("tungbox-readycheck.lan", 0x5442);
+        assert_eq!(&q[0..2], &[0x54, 0x42]);
+        assert_eq!(&q[2..4], &[0x01, 0x00]); // QR=0, RD=1
+        assert_eq!(&q[4..6], &[0x00, 0x01]); // one question
+        // labels: "tungbox-readycheck"(18) "lan"(3) root(0) then A/IN
+        assert_eq!(q[12], 18);
+        assert_eq!(&q[13..31], b"tungbox-readycheck");
+        assert_eq!(q[31], 3);
+        assert_eq!(&q[32..35], b"lan");
+        assert_eq!(q[35], 0);
+        assert_eq!(&q[36..40], &[0x00, 0x01, 0x00, 0x01]);
+        assert_eq!(q.len(), 40);
+    }
+    #[test] fn dead_port_is_not_ready() {
+        // Nothing listens on this loopback port: recv must error, not report ready.
+        assert!(!dns_inbound_ready(1, Duration::from_millis(60)));
+    }
+}
+
 #[cfg(test)] mod connectivity_tests {
     use super::*;
     #[test] fn probe_requires_successful_http_response_and_finite_timing() {

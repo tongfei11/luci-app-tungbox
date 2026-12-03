@@ -3,7 +3,6 @@ use std::process::Command;
 
 pub const NFT_TABLE_NAME: &str = "tungbox";
 pub const FWMARK_PROXY: u32 = 0x1;
-pub const ROUTE_TABLE_ID: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompatibilityReport {
@@ -76,6 +75,17 @@ pub fn render_nftables_ruleset(cfg: &AppConfig) -> String {
     }
     out.push_str("    }\n\n");
 
+    // Drop blocked devices before auto_redirect can turn forwarding into input.
+    out.push_str("    chain early_device_guard {\n        type filter hook prerouting priority -160; policy accept;\n");
+    out.push_str(&format!("        iifname != \"{}\" return\n        fib daddr type {{ local, broadcast, multicast }} return\n",cfg.lan_proxy.interface));
+    out.push_str(&format!("        ether saddr @blocked_macs fib daddr oifname != \"{}\" drop\n",cfg.lan_proxy.interface));
+    if cfg.default_device_policy == DevicePolicy::Block {
+        let allowed: Vec<_> = cfg.devices.iter().filter(|d|d.policy!=DevicePolicy::Block).map(|d|d.mac.clone()).collect();
+        let predicate=if allowed.is_empty(){String::new()}else{format!("ether saddr != {{ {} }} ",allowed.join(", "))};
+        out.push_str(&format!("        {}fib daddr oifname != \"{}\" drop\n",predicate,cfg.lan_proxy.interface));
+    }
+    out.push_str("    }\n\n");
+
     // 1. Device Block chain (drop WAN forwarding directly in netfilter, zero sing-box CPU)
     out.push_str("    chain forward_guard {\n");
     out.push_str("        type filter hook forward priority -10; policy accept;\n");
@@ -83,6 +93,14 @@ pub fn render_nftables_ruleset(cfg: &AppConfig) -> String {
         "        iifname \"{}\" oifname != \"{}\" ether saddr @blocked_macs drop\n",
         cfg.lan_proxy.interface, cfg.lan_proxy.interface
     ));
+    out.push_str("    }\n\n");
+
+    // REDIRECT targets the LAN interface address, not loopback. The DNS listener
+    // therefore binds wildcard; only LAN and local traffic may reach its port.
+    out.push_str("    chain dns_input_guard {\n        type filter hook input priority -10; policy accept;\n");
+    for protocol in ["udp", "tcp"] {
+        out.push_str(&format!("        iifname != {{ \"{}\", \"lo\" }} {} dport {} drop\n", cfg.lan_proxy.interface, protocol, cfg.dns.listen_port));
+    }
     out.push_str("    }\n\n");
 
     // 2. LAN Proxy WAN guard: explicitly drop WAN access to LAN proxy port
@@ -161,6 +179,110 @@ pub fn render_nftables_ruleset(cfg: &AppConfig) -> String {
     out
 }
 
+const AUTO_INCLUDE: &str = "/usr/share/nftables.d/ruleset-post/10-tungbox-auto-guard.nft";
+const ROUTE_OWNER: &str = "/tmp/tungbox-route-owner";
+const FORWARD_INCLUDE: &str = "/usr/share/nftables.d/chain-pre/forward/90-tungbox.nft";
+
+fn forward_allow_rules(cfg: &AppConfig) -> String {
+    format!("iifname \"{}\" accept comment \"tungbox-forward\"\noifname \"{}\" accept comment \"tungbox-forward\"\n", cfg.tun.interface_name, cfg.tun.interface_name)
+}
+
+fn remove_managed_routes() {
+    let _ = std::fs::remove_file(FORWARD_INCLUDE);
+    // Delete only the runtime rules carrying our ownership comment.
+    if let Ok(output) = Command::new("nft").args(["-a", "list", "chain", "inet", "fw4", "forward"]).output() {
+        for line in String::from_utf8_lossy(&output.stdout).lines().filter(|l|l.contains("comment \"tungbox-forward\"")) {
+            if let Some(handle) = line.split("# handle ").nth(1).map(str::trim).filter(|h|h.chars().all(|c|c.is_ascii_digit())) {
+                let _ = Command::new("nft").args(["delete","rule","inet","fw4","forward","handle",handle]).output();
+            }
+        }
+    }
+    if let Ok(interface) = std::fs::read_to_string(ROUTE_OWNER) {
+        let interface=interface.trim();
+        if !interface.is_empty() && interface.chars().all(|c|c.is_ascii_alphanumeric() || "_-.".contains(c)) {
+            for family in ["-4", "-6"] {
+                let _ = Command::new("ip").args([family,"rule","del","priority","8990","fwmark","1","lookup","100"]).output();
+                let _ = Command::new("ip").args([family,"route","del","default","table","100","dev",interface,"proto","99"]).output();
+            }
+        }
+        let _ = std::fs::remove_file(ROUTE_OWNER);
+    }
+
+}
+
+fn remove_auto_guards() {
+    let _=std::fs::remove_file(AUTO_INCLUDE);
+    for chain in ["prerouting","prerouting_udp_icmp","output","output_udp_icmp"] {
+        if let Ok(output)=Command::new("nft").args(["-a","list","chain","inet","sing-box",chain]).output() {
+            for line in String::from_utf8_lossy(&output.stdout).lines().filter(|l|l.contains("comment \"tungbox-auto-guard\"")) {
+                if let Some(handle)=line.split("# handle ").nth(1).map(str::trim).filter(|s|s.chars().all(|c|c.is_ascii_digit())) {
+                    let _=Command::new("nft").args(["delete","rule","inet","sing-box",chain,"handle",handle]).output();
+                }
+            }
+        }
+    }
+}
+
+fn auto_guard_rules(cfg: &AppConfig) -> String {
+    let bypass: Vec<_>=cfg.devices.iter().filter(|d|d.policy==DevicePolicy::Bypass).map(|d|d.mac.clone()).collect();
+    let managed: Vec<_>=cfg.devices.iter().filter(|d|d.policy!=DevicePolicy::Bypass).map(|d|d.mac.clone()).collect();
+    let mut predicates=Vec::new();
+    if !bypass.is_empty() { predicates.push(format!("ether saddr {{ {} }}",bypass.join(", "))); }
+    if cfg.default_device_policy==DevicePolicy::Bypass {
+        predicates.push(if managed.is_empty(){String::new()}else{format!("ether saddr != {{ {} }}",managed.join(", "))});
+    }
+    let mut rules=String::new();
+    for chain in ["prerouting","prerouting_udp_icmp"] {
+        for predicate in &predicates {
+            rules.push_str(&format!("insert rule inet sing-box {} iifname \"{}\" {} meta mark set 0x2024 ct mark set 0x2024 return comment \"tungbox-auto-guard\"\n",chain,cfg.lan_proxy.interface,predicate));
+        }
+    }
+    if !cfg.router_self_proxy {
+        for chain in ["output","output_udp_icmp"] {
+            rules.push_str(&format!("insert rule inet sing-box {} meta mark set 0x2024 return comment \"tungbox-auto-guard\"\n",chain));
+        }
+    }
+    rules
+}
+
+/// Complete the policy-routing path when sing-box auto_route is disabled.
+/// fw4's supported chain include keeps the owned allow rules across reloads.
+pub fn apply_managed_routes(cfg: &AppConfig) -> Result<(), String> {
+    remove_managed_routes();
+    remove_auto_guards();
+    if !cfg.enabled { return Ok(()); }
+    if cfg.transparent_route_mode == TransparentRouteMode::AutoRedirect {
+        let rules=auto_guard_rules(cfg);
+        std::fs::create_dir_all(std::path::Path::new(AUTO_INCLUDE).parent().unwrap()).map_err(|e|e.to_string())?;
+        std::fs::write(AUTO_INCLUDE,&rules).map_err(|e|e.to_string())?;
+        return apply_nftables(&rules);
+    }
+    for family in ["-4", "-6"] {
+        let routes=Command::new("ip").args(["-j",family,"route","show","table","100"]).output().map_err(|e|e.to_string())?;
+        if serde_json::from_slice::<serde_json::Value>(&routes.stdout).ok().and_then(|v|v.as_array().map(|a|!a.is_empty())).unwrap_or(false) {
+            return Err("routing table 100 is already owned by another component".into());
+        }
+        let rules=Command::new("ip").args(["-j",family,"rule","show"]).output().map_err(|e|e.to_string())?;
+        if serde_json::from_slice::<serde_json::Value>(&rules.stdout).ok().and_then(|v|v.as_array().map(|a|a.iter().any(|r|r["priority"].as_u64()==Some(8990)))).unwrap_or(false) {
+            return Err("routing rule priority 8990 is already in use".into());
+        }
+    }
+    std::fs::create_dir_all(std::path::Path::new(FORWARD_INCLUDE).parent().unwrap()).map_err(|e|e.to_string())?;
+    std::fs::write(FORWARD_INCLUDE, forward_allow_rules(cfg)).map_err(|e|e.to_string())?;
+    std::fs::write(ROUTE_OWNER,&cfg.tun.interface_name).map_err(|e|e.to_string())?;
+    for family in ["-4", "-6"] {
+        for args in [vec![family,"route","add","default","dev",cfg.tun.interface_name.as_str(),"table","100","proto","99"],vec![family,"rule","add","priority","8990","fwmark","1","lookup","100"]] {
+            let result = Command::new("ip").args(args).output().map_err(|e|e.to_string())?;
+            if !result.status.success() { return Err(format!("policy routing failed: {}",String::from_utf8_lossy(&result.stderr).trim())); }
+        }
+    }
+    for direction in ["iifname", "oifname"] {
+        let result = Command::new("nft").args(["insert","rule","inet","fw4","forward",direction,cfg.tun.interface_name.as_str(),"accept","comment","\"tungbox-forward\""]).output().map_err(|e|e.to_string())?;
+        if !result.status.success() { return Err(format!("fw4 integration failed: {}",String::from_utf8_lossy(&result.stderr).trim())); }
+    }
+    Ok(())
+}
+
 /// Apply nftables ruleset on Linux/OpenWrt.
 pub fn apply_nftables(ruleset: &str) -> Result<(), String> {
     let mut child = Command::new("nft")
@@ -192,28 +314,35 @@ pub fn apply_nftables(ruleset: &str) -> Result<(), String> {
 
 /// Remove only TungBox's own nftables table and policy routing entries.
 pub fn cleanup_nftables_and_routes() {
-    let _ = Command::new("nft")
-        .args(["delete", "table", "inet", NFT_TABLE_NAME])
-        .output();
-    let _ = Command::new("ip")
-        .args([
-            "rule",
-            "del",
-            "fwmark",
-            &FWMARK_PROXY.to_string(),
-            "lookup",
-            &ROUTE_TABLE_ID.to_string(),
-        ])
-        .output();
-    let _ = Command::new("ip")
-        .args([
-            "-6",
-            "rule",
-            "del",
-            "fwmark",
-            &FWMARK_PROXY.to_string(),
-            "lookup",
-            &ROUTE_TABLE_ID.to_string(),
-        ])
-        .output();
+    remove_auto_guards();
+    remove_managed_routes();
+    let _ = Command::new("nft").args(["delete", "table", "inet", NFT_TABLE_NAME]).output();
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    #[test]
+    fn dns_listener_is_protected_even_without_lan_proxy() {
+        let mut cfg = AppConfig::default(); cfg.enabled=true;
+        let rules=render_nftables_ruleset(&cfg);
+        assert!(rules.contains("iifname != { \"br-lan\", \"lo\" } udp dport 1053 drop"));
+        assert!(rules.contains("iifname != { \"br-lan\", \"lo\" } tcp dport 1053 drop"));
+    }
+}
+
+#[cfg(test)]
+mod policy_regression_tests {
+    use super::*;
+    #[test]
+    fn mac_only_bypass_escapes_auto_capture_and_block_precedes_dnat() {
+        let mut cfg=AppConfig::default();cfg.enabled=true;cfg.transparent_route_mode=TransparentRouteMode::AutoRedirect;
+        cfg.devices=vec![crate::config::DeviceRule{mac:"02:00:00:00:00:01".into(),name:String::new(),ipv4:None,ipv6:None,policy:DevicePolicy::Bypass,outbound_group:None}];
+        let guards=auto_guard_rules(&cfg);
+        assert!(guards.contains("ether saddr { 02:00:00:00:00:01 } meta mark set 0x2024"));
+        assert!(guards.contains("prerouting_udp_icmp"));
+        let nft=render_nftables_ruleset(&cfg);
+        assert!(nft.contains("hook prerouting priority -160"));
+        assert!(nft.contains("ether saddr @blocked_macs fib daddr oifname"));
+    }
 }

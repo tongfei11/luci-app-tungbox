@@ -8,6 +8,8 @@
 
 ## 本地开发与测试
 
+Rust 最低版本为 1.89（跨进程运行锁使用标准库 `File::lock`）。
+
 ```bash
 # 运行 Rust 单元测试
 cd openwrt/tungboxd

@@ -9,7 +9,7 @@ mod state;
 mod subscription;
 
 use config::AppConfig;
-use nftables::{cleanup_nftables_and_routes, render_nftables_ruleset};
+use nftables::render_nftables_ruleset;
 use state::{now_unix, DaemonState, SystemApplier};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -36,11 +36,15 @@ fn main() {
                     std::process::exit(1);
                 }
             };
+            let _ = std::fs::remove_file(applier.run_dir.join("stopping"));
             if let Err(e) = rulesets::prepare(&st.active_config) {
                 eprintln!("rule set initialization warning: {e}");
             }
             if let Err(e) = st.recover_on_boot(applier.as_ref()) {
                 eprintln!("boot recovery warning: {e}");
+            }
+            if let Err(e) = st.restore_runtime(applier.as_ref()) {
+                st.degraded_reason = Some(format!("startup recovery failed: {e}"));
             }
             let shared = Arc::new(Mutex::new(st));
 
@@ -50,7 +54,14 @@ fn main() {
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(2));
                 if let Ok(mut guard) = watchdog_state.lock() {
+                    if watchdog_applier.run_dir.join("stopping").exists() { continue; }
                     guard.check_confirmation_timeout(now_unix(), watchdog_applier.as_ref());
+                    if guard.active_config.enabled && !watchdog_applier.core_process_running() {
+                        guard.push_log("Core exited; restoring active configuration");
+                        if let Err(e) = guard.restore_runtime(watchdog_applier.as_ref()) {
+                            guard.degraded_reason = Some(format!("core recovery failed: {e}"));
+                        }
+                    }
                 }
             });
 
@@ -65,7 +76,11 @@ fn main() {
             println!("{}", render_nftables_ruleset(&cfg));
         }
         "stop" => {
-            cleanup_nftables_and_routes();
+            let _ = std::fs::create_dir_all(&run_dir);
+            let _ = std::fs::write(run_dir.join("stopping"), b"1");
+            if let Err(error) = (SystemApplier { run_dir }).stop_runtime() {
+                eprintln!("stop failed: {error}"); std::process::exit(1);
+            }
         }
         _ => {
             println!("tungboxd - TungBox OpenWrt management daemon");

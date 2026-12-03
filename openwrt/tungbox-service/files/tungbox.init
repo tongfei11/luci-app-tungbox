@@ -31,7 +31,9 @@ stop_service() {
 }
 
 reload_service() {
-	"$PROG" reconcile --socket "$SOCK_PATH" 2>/dev/null || restart
+	# Confirmed JSON state is reapplied on daemon startup. There is no CLI
+	# reconcile command; restarting also refreshes listeners after LAN changes.
+	restart
 }
 
 service_triggers() {
