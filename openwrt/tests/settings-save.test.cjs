@@ -22,9 +22,9 @@ test('each settings tab submits only its section and preserves other drafts',asy
   assert.ok(!dns.attrs.hidden);
   const tun=tree.find(n=>n.attrs.id==='tb-panel-tun');
   const mtu=walk(tun).find(n=>n.tag==='input'&&n.attrs.type==='number');mtu.value='1400';
-  await walk(dns).find(n=>n.tag==='button').attrs.click();
+  await walk(dns).find(n=>n.tag==='button'&&n.children[0]==='保存').attrs.click();
   assert.equal(calls[0].section,'dns');
-  assert.deepEqual(Object.keys(calls[0].values).sort(),['fakeip_range','local_server','proxy_server','strategy']);
+  assert.deepEqual(Object.keys(calls[0].values).sort(),['fakeip_range','ipv4_only_domains','local_server','proxy_server','strategy']);
   assert.equal(mtu.value,'1400');
   await walk(tun).find(n=>n.tag==='button').attrs.click();
   assert.equal(calls[1].section,'tun');assert.equal(calls[1].revision,2);assert.equal(calls[1].values.mtu,1400);
@@ -33,6 +33,24 @@ test('each settings tab submits only its section and preserves other drafts',asy
   assert.equal(panels.find(n=>!n.hidden).attrs.id,'tb-panel-core');
 });
 
+test('domain IPv4 policy edits remain a draft until saved and persist normalized domains',async()=>{
+  const calls=[];
+  const api={saveSettings:async(revision,section,values)=>{calls.push(values);return {status:'succeeded'};},getConfig:async()=>({revision:2})};
+  const page=new Function('view','ui','api','E',source)({extend:o=>o},{createHandlerFn:(_,fn)=>fn,addNotification(){}},api,E);
+  const tree=walk(page.render([{revision:1,active:{dns:{ipv4_only_domains:['example.com']}}},{}]));
+  const dns=tree.find(node=>node.attrs.id==='tb-panel-dns');
+  const policy=walk(dns).find(node=>node.tag==='textarea');
+  assert.equal(policy.value,'example.com');
+  walk(dns).find(node=>node.tag==='button'&&node.children[0]==='添加微信常用域名').attrs.click();
+  assert.equal(calls.length,0);
+  assert.ok(policy.value.includes('weixin.qq.com'));
+  policy.value+='\nWEIXIN.QQ.COM\n';
+  await walk(dns).find(node=>node.tag==='button'&&node.children[0]==='保存').attrs.click();
+  assert.equal(calls[0].ipv4_only_domains.filter(domain=>domain==='weixin.qq.com').length,1);
+  policy.value='';
+  await walk(dns).find(node=>node.tag==='button'&&node.children[0]==='保存').attrs.click();
+  assert.deepEqual(calls[1].ipv4_only_domains,[]);
+});
 
 test('component update button invokes update API and reads back the resulting version',async()=>{
   let updates=0;
