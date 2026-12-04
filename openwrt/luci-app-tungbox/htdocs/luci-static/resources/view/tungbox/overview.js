@@ -108,7 +108,7 @@ return view.extend({
             E('div', { class: 'cbi-value-field' }, [control, help ? E('div', { class: 'cbi-value-description' }, help) : ''])
         ]);
         return E('div', { class: 'cbi-map tb-page tb-overview' }, [
-            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0332' }, []),
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0333' }, []),
             st.degraded_reason ? E('div', { class: 'alert-message warning' }, '降级告警：' + st.degraded_reason) : '',
             E('div', { class: 'tb-overview-status', 'aria-label':'当前运行状态' }, [
                 E('strong', {class: st.enabled ? 'tb-running' : ''}, st.enabled ? '透明代理已启用' : '透明代理已停用'),

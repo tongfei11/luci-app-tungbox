@@ -2,7 +2,7 @@
 
 TungBox 的 OpenWrt 版本：Rust 管理守护进程 + ucode/rpcd 桥接 + LuCI 前端，使用 sing-box 代理内核。
 
-当前编译版本：`0332`。实现从 TungBox-main 的 `9379841`（0317）迁入；主要开发与联调基线为 OpenWrt 25.12 ARM64 VM。0332 修正规则模式 DNS 分流和直连模式启动后的热切换兜底。模拟 LAN 的 IPv4 转发、透明 UDP/QUIC、权限及断电恢复已有验收，真实 IPv6 目的出口和其他硬件兼容性仍有限制，见 [0331 完整批次验收报告](docs/ACCEPTANCE_0331_2026-12-03.md)。
+当前编译版本：`0333`。实现从 TungBox-main 的 `9379841`（0317）迁入；主要开发与联调基线为 OpenWrt 25.12 ARM64 VM。0333 补全 Clash YAML 节点字段导入（ALPN、传输选项、多路复用、Hysteria2/TUIC/Shadowsocks 插件等），对 sing-box JSON 订阅节点做字段清洗，不支持的节点计入“跳过”数量,原因由 RPC 的 `skipped` 字段返回；Base64/URI 列表仍只支持 AnyTLS。0332 修正规则模式 DNS 分流和直连模式启动后的热切换兜底。模拟 LAN 的 IPv4 转发、透明 UDP/QUIC、权限及断电恢复已有验收，真实 IPv6 目的出口和其他硬件兼容性仍有限制，见 [0331 完整批次验收报告](docs/ACCEPTANCE_0331_2026-12-03.md)。
 
 - [最终设计方案](docs/DESIGN_PLAN.md)
 - [开发、构建与 VM 部署说明](openwrt/README.md)

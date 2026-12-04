@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tungbox-service
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=0332
+PKG_RELEASE:=0333
 
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=TungBox
