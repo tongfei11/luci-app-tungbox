@@ -141,7 +141,14 @@ pub fn generate_singbox_config(
             "server": "dns-dnsmasq",
         }),
     ];
-
+    if !cfg.dns.ipv4_only_domains.is_empty() {
+        dns_rules.push(json!({
+            "domain_suffix": cfg.dns.ipv4_only_domains,
+            "query_type": ["AAAA"],
+            "action": "predefined",
+            "rcode": "NOERROR",
+        }));
+    }
     if cfg.dns_mode == DnsMode::Fakeip {
         dns_servers.push(json!({
             "tag": "dns-fakeip",
@@ -155,18 +162,80 @@ pub fn generate_singbox_config(
                 "server": "dns-local",
             }));
         }
-        dns_rules.push(json!({
-            "query_type": ["A", "AAAA"],
-            "server": "dns-fakeip",
-        }));
+    }
+
+    push_dns_route(&mut dns_rules, json!({"clash_mode": "direct"}), "dns-local", cfg.dns_mode);
+    push_dns_route(&mut dns_rules, json!({"clash_mode": "global"}), "dns-proxy", cfg.dns_mode);
+    for dev in &cfg.devices {
+        if dev.policy != DevicePolicy::ForceProxy {
+            continue;
+        }
+        let mut cidrs = Vec::new();
+        if let Some(v4) = dev.ipv4.as_deref().filter(|value| !value.is_empty()) {
+            cidrs.push(format!("{v4}/32"));
+        }
+        if let Some(v6) = dev.ipv6.as_deref().filter(|value| !value.is_empty()) {
+            cidrs.push(format!("{v6}/128"));
+        }
+        if !cidrs.is_empty() {
+            let server = if dev.outbound_group.as_deref() == Some("direct") {
+                "dns-local"
+            } else {
+                "dns-proxy"
+            };
+            push_dns_route(&mut dns_rules, json!({"source_ip_cidr": cidrs}), server, cfg.dns_mode);
+        }
+    }
+
+    let mut use_standard_dns = true;
+    for rule in &cfg.custom_rules {
+        if !rule.enabled || rule.is_unsupported_on_router() {
+            continue;
+        }
+        let server = match rule.outbound.as_str() {
+            "direct" => "dns-local",
+            "proxy" => "dns-proxy",
+            _ => {
+                use_standard_dns = false;
+                break;
+            }
+        };
+        let matcher = match rule.match_type.as_str() {
+            "domain" | "domain_suffix" | "domain_keyword" | "source_ip_cidr" => {
+                json!({rule.match_type.clone(): [rule.value]})
+            }
+            "rule_set" if is_domain_rule_set(cfg, &rule.value) => json!({"rule_set": [rule.value]}),
+            _ => {
+                use_standard_dns = false;
+                break;
+            }
+        };
+        push_dns_route(&mut dns_rules, matcher, server, cfg.dns_mode);
+    }
+    if use_standard_dns {
+        for rule in crate::rulesets::standard_rules() {
+            if rule["match_type"] != "rule_set"
+                || !is_domain_rule_set(cfg, rule["value"].as_str().unwrap_or_default()) {
+                if rule["match_type"] == "rule_set" && rule["value"] != "geoip-cn" {
+                    break;
+                }
+                continue;
+            }
+            let server = if rule["outbound"] == "direct" { "dns-local" } else { "dns-proxy" };
+            push_dns_route(&mut dns_rules, json!({"rule_set": [rule["value"]]}), server, cfg.dns_mode);
+        }
+    }
+    if cfg.dns_mode == DnsMode::Fakeip {
+        dns_rules.push(json!({"query_type": ["A", "AAAA"], "server": "dns-fakeip"}));
     }
 
     let dns_block = json!({
         "servers": dns_servers,
         "rules": dns_rules,
-        "final": if cfg.dns_mode == DnsMode::Fakeip { "dns-proxy" } else { "dns-proxy" },
+        "final": "dns-proxy",
         "strategy": cfg.dns.strategy,
         "independent_cache": true,
+        "reverse_mapping": true,
     });
 
     // 4. Route rules (sing-box 1.13+ rule actions for sniff & DNS hijack)
@@ -242,6 +311,7 @@ pub fn generate_singbox_config(
     // Mode changes through Clash API must take precedence over ordinary routing.
     route_rules.insert(3, json!({"clash_mode":"global", "outbound":"proxy"}));
     route_rules.insert(3, json!({"clash_mode":"direct", "outbound":"direct"}));
+    route_rules.push(json!({"clash_mode":"rule", "outbound":"proxy"}));
     let mut rule_sets: Vec<Value> = cfg.rule_set_urls.iter().map(|(tag, url)| json!({
         "type":"local", "tag":tag, "format":"binary", "path":crate::rulesets::cache_path(tag, url)
     })).collect();
@@ -250,11 +320,6 @@ pub fn generate_singbox_config(
         let doc = crate::rulesets::validate_custom(tag, &set.content)?;
         rule_sets.push(json!({"type":"inline", "tag":tag, "rules":doc["rules"]}));
     }
-
-    let final_outbound = match cfg.outbound_mode {
-        OutboundMode::Direct => "direct",
-        OutboundMode::Global | OutboundMode::Rule => "proxy",
-    };
 
     let clash_mode = match cfg.outbound_mode {
         OutboundMode::Rule => "rule",
@@ -273,7 +338,7 @@ pub fn generate_singbox_config(
         "route": {
             "rules": route_rules,
             "rule_set": rule_sets,
-            "final": final_outbound,
+            "final": "proxy",
             "auto_detect_interface": true,
             "default_domain_resolver": "dns-local"
         },
@@ -285,6 +350,22 @@ pub fn generate_singbox_config(
             }
         }
     }))
+}
+
+fn is_domain_rule_set(cfg: &AppConfig, tag: &str) -> bool {
+    matches!(tag, "geosite-private" | "geosite-cn" | "geosite-geolocation-!cn")
+        && cfg.rule_set_urls.get(tag) == crate::config::default_rule_set_urls().get(tag)
+}
+
+fn push_dns_route(rules: &mut Vec<Value>, mut matcher: Value, server: &str, mode: DnsMode) {
+    if mode == DnsMode::Fakeip {
+        let mut fakeip = matcher.clone();
+        fakeip["query_type"] = json!(["A", "AAAA"]);
+        fakeip["server"] = json!("dns-fakeip");
+        rules.push(fakeip);
+    }
+    matcher["server"] = json!(server);
+    rules.push(matcher);
 }
 
 fn strip_dns_scheme(input: &str) -> String {
@@ -303,6 +384,202 @@ fn strip_dns_scheme(input: &str) -> String {
 #[cfg(test)]
 mod regression_tests {
     use super::*;
+    use crate::config::{CustomRule, DeviceRule};
+
+    #[test]
+    fn fakeip_direct_addresses_retain_domains_for_core_family_fallback() {
+        let cfg = AppConfig::default();
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        let rules = doc["dns"]["rules"].as_array().unwrap();
+        for matcher in ["clash_mode", "rule_set"] {
+            let value = if matcher == "clash_mode" { json!("direct") } else { json!(["geosite-cn"]) };
+            let first = rules.iter().find(|rule| rule[matcher] == value).unwrap();
+            assert_eq!(first["query_type"], json!(["A", "AAAA"]));
+            assert_eq!(first["server"], "dns-fakeip");
+        }
+    }
+
+    #[test]
+    fn fakeip_exclusions_take_priority_over_direct_mode_fake_addresses() {
+        let cfg = AppConfig::default();
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        let rules = doc["dns"]["rules"].as_array().unwrap();
+        let excluded = rules.iter().position(|rule| rule["domain_suffix"] == json!(cfg.dns.fakeip_excludes)).unwrap();
+        let direct = rules.iter().position(|rule| rule["clash_mode"] == "direct").unwrap();
+        assert!(excluded < direct);
+        assert_eq!(rules[excluded]["server"], "dns-local");
+    }
+
+    #[test]
+    fn domain_ipv4_policy_filters_only_aaaa_before_modes_and_keeps_routing() {
+        for mode in [DnsMode::Fakeip, DnsMode::RedirHost] {
+            let mut cfg = AppConfig::default().patch_settings("dns",
+                &json!({"ipv4_only_domains": ["weixin.qq.com"]})).unwrap();
+            cfg.dns_mode = mode;
+            let doc = generate_singbox_config(&cfg, &[]).unwrap();
+            let rules = doc["dns"]["rules"].as_array().unwrap();
+            let index = rules.iter().position(|rule| rule["action"] == "predefined").unwrap();
+            assert_eq!(rules[index]["query_type"], json!(["AAAA"]));
+            assert_eq!(rules[index]["domain_suffix"], json!(["weixin.qq.com"]));
+            assert_eq!(rules[index]["rcode"], "NOERROR");
+            assert!(rules[index].get("server").is_none());
+            assert!(index < rules.iter().position(|rule| rule["clash_mode"] == "direct").unwrap());
+            assert!(!doc["route"]["rules"].as_array().unwrap().iter()
+                .any(|rule| rule["domain_suffix"] == json!(["weixin.qq.com"])));
+        }
+    }
+
+    #[test]
+    fn domain_ipv4_policy_is_opt_in_bounded_and_validated() {
+        let cfg = AppConfig::default();
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        assert!(!doc["dns"]["rules"].as_array().unwrap().iter()
+            .any(|rule| rule["action"] == "predefined"));
+        for domain in ["", "*.qq.com", "https://qq.com", "qq..com", "-qq.com", "qq.com/", "2001:db8::1"] {
+            assert!(cfg.patch_settings("dns", &json!({"ipv4_only_domains": [domain]})).is_err());
+        }
+        assert!(cfg.patch_settings("dns", &json!({"ipv4_only_domains": vec!["qq.com"; 257]})).is_err());
+        let changed = cfg.patch_settings("dns", &json!({"ipv4_only_domains": ["weixin.qq.com"]})).unwrap();
+        let restored: AppConfig = serde_json::from_str(&serde_json::to_string(&changed).unwrap()).unwrap();
+        assert_eq!(restored, changed);
+    }
+
+    #[test]
+    fn direct_mode_resolves_locally_before_domain_rules_in_redir_host() {
+        let mut cfg = AppConfig::default();
+        cfg.dns_mode = DnsMode::RedirHost;
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        let rules = doc["dns"]["rules"].as_array().unwrap();
+        let direct = rules.iter().position(|rule| rule["clash_mode"] == "direct").unwrap();
+        let global = rules.iter().position(|rule| rule["clash_mode"] == "global").unwrap();
+        assert_eq!(rules[direct]["server"], "dns-local");
+        assert!(direct < global);
+    }
+
+    #[test]
+    fn rule_mode_resolves_chinese_domains_locally_before_fakeip() {
+        for mode in [DnsMode::Fakeip, DnsMode::RedirHost] {
+            let mut cfg = AppConfig::default();
+            cfg.dns_mode = mode;
+            let doc = generate_singbox_config(&cfg, &[]).unwrap();
+            let rules = doc["dns"]["rules"].as_array().unwrap();
+            let china = rules.iter().position(|rule| rule["rule_set"] == json!(["geosite-cn"])).unwrap();
+            assert_eq!(rules[china]["server"], if mode == DnsMode::Fakeip { "dns-fakeip" } else { "dns-local" });
+            let global = rules.iter().position(|rule| rule["clash_mode"] == "global").unwrap();
+            assert!(global < china);
+            if mode == DnsMode::Fakeip {
+                let fallback = rules.iter().rposition(|rule| rule["server"] == "dns-fakeip").unwrap();
+                assert!(china < fallback);
+            }
+        }
+    }
+
+    #[test]
+    fn custom_dns_policy_and_force_proxy_precede_standard_domains() {
+        let mut cfg = AppConfig::default();
+        cfg.dns_mode = DnsMode::RedirHost;
+        cfg.custom_rules.push(CustomRule {
+            id: "proxy-cn".into(), match_type: "domain_suffix".into(),
+            value: "baidu.com".into(), outbound: "proxy".into(), enabled: true,
+        });
+        cfg.devices.push(DeviceRule {
+            mac: "02:00:00:00:01:10".into(), name: "client".into(),
+            ipv4: Some("192.168.1.110".into()), ipv6: None,
+            policy: DevicePolicy::ForceProxy, outbound_group: None,
+        });
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        let rules = doc["dns"]["rules"].as_array().unwrap();
+        let forced = rules.iter().position(|rule| rule["source_ip_cidr"] == json!(["192.168.1.110/32"])).unwrap();
+        let custom = rules.iter().position(|rule| rule["domain_suffix"] == json!(["baidu.com"])).unwrap();
+        let china = rules.iter().position(|rule| rule["rule_set"] == json!(["geosite-cn"])).unwrap();
+        assert!(forced < custom && custom < china);
+        assert_eq!(rules[forced]["server"], "dns-proxy");
+        assert_eq!(rules[custom]["server"], "dns-proxy");
+    }
+
+    #[test]
+    fn address_dependent_custom_rules_prevent_unsafe_dns_shortcuts() {
+        let mut cfg = AppConfig::default();
+        cfg.custom_rules.push(CustomRule {
+            id: "proxy-ip".into(), match_type: "ip_cidr".into(),
+            value: "0.0.0.0/0".into(), outbound: "proxy".into(), enabled: true,
+        });
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        assert!(!doc["dns"]["rules"].as_array().unwrap().iter()
+            .any(|rule| rule["rule_set"] == json!(["geosite-cn"])));
+    }
+
+    #[test]
+    fn custom_domain_dns_preserves_order_and_disabled_rules_are_ignored() {
+        let mut cfg = AppConfig::default();
+        cfg.dns_mode = DnsMode::RedirHost;
+        for (id, outbound, enabled) in [("disabled", "proxy", false), ("first", "direct", true), ("second", "proxy", true)] {
+            cfg.custom_rules.push(CustomRule {
+                id: id.into(), match_type: "domain_suffix".into(),
+                value: "example.com".into(), outbound: outbound.into(), enabled,
+            });
+        }
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        let matches: Vec<_> = doc["dns"]["rules"].as_array().unwrap().iter()
+            .filter(|rule| rule["domain_suffix"] == json!(["example.com"])).collect();
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0]["server"], "dns-local");
+        assert_eq!(matches[1]["server"], "dns-proxy");
+    }
+
+    #[test]
+    fn fakeip_proxy_rules_keep_other_query_types_on_proxy_dns() {
+        let cfg = AppConfig::default();
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        let matches: Vec<_> = doc["dns"]["rules"].as_array().unwrap().iter()
+            .filter(|rule| rule["clash_mode"] == "global").collect();
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0]["query_type"], json!(["A", "AAAA"]));
+        assert_eq!(matches[0]["server"], "dns-fakeip");
+        assert_eq!(matches[1]["server"], "dns-proxy");
+        assert!(matches[1].get("query_type").is_none());
+        assert_eq!(doc["route"]["default_domain_resolver"], "dns-local");
+    }
+
+    #[test]
+    fn replaced_standard_sources_do_not_trigger_address_filter_dns_lookups() {
+        let mut cfg = AppConfig::default();
+        let geoip_url = cfg.rule_set_urls["geoip-cn"].clone();
+        cfg.rule_set_urls.insert("geosite-cn".into(), geoip_url);
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        let rules = doc["dns"]["rules"].as_array().unwrap();
+        assert!(!rules.iter().any(|rule| rule["rule_set"] == json!(["geosite-cn"])));
+        assert!(!rules.iter().any(|rule| rule["rule_set"] == json!(["geosite-geolocation-!cn"])));
+    }
+
+    #[test]
+    fn real_dns_answers_preserve_domain_policy_for_unsniffable_connections() {
+        let cfg = AppConfig::default();
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        assert_eq!(doc["dns"]["reverse_mapping"], true);
+    }
+
+    #[test]
+    fn every_boot_mode_registers_rule_mode_with_the_clash_api() {
+        for mode in [OutboundMode::Direct, OutboundMode::Global, OutboundMode::Rule] {
+            let mut cfg = AppConfig::default();
+            cfg.outbound_mode = mode;
+            let doc = generate_singbox_config(&cfg, &[]).unwrap();
+            assert!(doc["route"]["rules"].as_array().unwrap().iter()
+                .any(|rule| rule["clash_mode"] == "rule" && rule["outbound"] == "proxy"));
+        }
+    }
+
+    #[test]
+    fn switching_from_direct_boot_to_rule_keeps_proxy_fallback() {
+        let mut cfg = AppConfig::default();
+        cfg.outbound_mode = OutboundMode::Direct;
+        let doc = generate_singbox_config(&cfg, &[]).unwrap();
+        assert_eq!(doc["route"]["final"], "proxy");
+        assert!(doc["route"]["rules"].as_array().unwrap().iter()
+            .any(|rule| rule["clash_mode"] == "direct" && rule["outbound"] == "direct"));
+    }
+
     #[test]
     fn redirected_dns_accepts_lan_packets() {
         let cfg = AppConfig::default();

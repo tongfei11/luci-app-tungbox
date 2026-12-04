@@ -198,9 +198,67 @@ pub fn clash_api_set_mode(addr: &str, secret: &str, mode: &str) -> Result<(), St
     let body = serde_json::json!({ "mode": mode }).to_string();
     let (status, resp) = clash_api_request(addr, secret, "PATCH", "/configs", Some(&body))?;
     if (200..300).contains(&status) {
-        Ok(())
+        let current = clash_api_get_json(addr, secret, "/configs")?;
+        if current["mode"].as_str() == Some(mode) {
+            Ok(())
+        } else {
+            Err(format!("Core mode readback mismatch: requested {mode}, actual {}", current["mode"]))
+        }
     } else {
         Err(format!("Clash API PATCH /configs failed ({status}): {resp}"))
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+    use std::{net::TcpListener, thread};
+
+    fn set_mode_with_response(response: &str) -> (Result<(), String>, usize) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        listener.set_nonblocking(true).unwrap();
+        let response = response.to_string();
+        let server = thread::spawn(move || {
+            let mut requests = 0;
+            for body in ["", response.as_str()] {
+                let deadline = Instant::now() + Duration::from_secs(1);
+                loop {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+                            let mut request = [0; 2048];
+                            let length = stream.read(&mut request).unwrap();
+                            let method = if requests == 0 { "PATCH" } else { "GET" };
+                            assert!(String::from_utf8_lossy(&request[..length]).starts_with(&format!("{method} /configs ")));
+                            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+                            requests += 1;
+                            break;
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => return requests,
+                    }
+                }
+            }
+            requests
+        });
+        let result = clash_api_set_mode(&address, "", "rule");
+        (result, server.join().unwrap())
+    }
+
+    #[test]
+    fn mode_change_requires_matching_core_readback() {
+        let (result, requests) = set_mode_with_response(r#"{"mode":"rule"}"#);
+        assert!(result.is_ok());
+        assert_eq!(requests, 2);
+    }
+
+    #[test]
+    fn successful_patch_does_not_hide_a_rejected_mode() {
+        let (result, _) = set_mode_with_response(r#"{"mode":"direct"}"#);
+        assert!(result.is_err());
     }
 }
 

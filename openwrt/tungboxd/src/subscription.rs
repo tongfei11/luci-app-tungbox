@@ -1,6 +1,7 @@
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use crate::clash::{convert_clash_proxy, ensure_unique_tags, sanitize_singbox_outbound};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -147,6 +148,7 @@ fn convert_uri_list(raw: &str, format: &str) -> Result<ImportPreview, String> {
     if outbounds.is_empty() {
         return Err("no supported proxy nodes found in URI subscription".to_string());
     }
+    ensure_unique_tags(&mut outbounds);
     Ok(ImportPreview {
         format: format.to_string(),
         node_count: outbounds.len(),
@@ -261,7 +263,6 @@ fn is_supported_proxy_type(ty: &str) -> bool {
             | "naive"
             | "http"
             | "socks"
-            | "wireguard"
     )
 }
 
@@ -300,13 +301,19 @@ fn extract_singbox_outbounds(doc: &Value, format: &str) -> Result<ImportPreview,
             });
             continue;
         }
+        let mut outbound = item.clone();
+        if let Err(reason) = sanitize_singbox_outbound(&mut outbound) {
+            skipped.push(SkippedEntry { name: tag, reason });
+            continue;
+        }
         *protocols.entry(ty).or_insert(0) += 1;
-        outbounds.push(item.clone());
+        outbounds.push(outbound);
     }
 
     if outbounds.is_empty() {
         return Err("no supported proxy nodes found in subscription".to_string());
     }
+    ensure_unique_tags(&mut outbounds);
 
     Ok(ImportPreview {
         format: format.to_string(),
@@ -326,6 +333,7 @@ fn convert_clash_yaml(doc: &Value, format: &str) -> Result<ImportPreview, String
     let mut outbounds = Vec::new();
     let mut protocols = BTreeMap::new();
     let mut skipped = Vec::new();
+    let default_fingerprint = crate::clash::scalar_text(doc.get("global-client-fingerprint"));
 
     for p in proxies {
         let Some(obj) = p.as_object() else {
@@ -342,7 +350,7 @@ fn convert_clash_yaml(doc: &Value, format: &str) -> Result<ImportPreview, String
             .unwrap_or("")
             .to_ascii_lowercase();
 
-        match convert_clash_proxy(obj, &name, &raw_type) {
+        match convert_clash_proxy(obj, &name, &raw_type, default_fingerprint.as_deref()) {
             Ok((sb_type, outbound)) => {
                 *protocols.entry(sb_type).or_insert(0) += 1;
                 outbounds.push(outbound);
@@ -354,6 +362,7 @@ fn convert_clash_yaml(doc: &Value, format: &str) -> Result<ImportPreview, String
     if outbounds.is_empty() {
         return Err("no supported proxy nodes converted from Clash YAML".to_string());
     }
+    ensure_unique_tags(&mut outbounds);
 
     Ok(ImportPreview {
         format: format.to_string(),
@@ -362,223 +371,6 @@ fn convert_clash_yaml(doc: &Value, format: &str) -> Result<ImportPreview, String
         skipped,
         outbounds,
     })
-}
-
-fn convert_clash_proxy(
-    obj: &Map<String, Value>,
-    name: &str,
-    raw_type: &str,
-) -> Result<(String, Value), String> {
-    let server = obj
-        .get("server")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "missing server".to_string())?;
-    let port = obj
-        .get("port")
-        .and_then(|v| v.as_u64())
-        .filter(|&p| p > 0 && p <= 65535)
-        .ok_or_else(|| "invalid port".to_string())?;
-
-    let mut out = Map::new();
-    out.insert("tag".to_string(), json!(name));
-    out.insert("server".to_string(), json!(server));
-    out.insert("server_port".to_string(), json!(port));
-
-    let sb_type = match raw_type {
-        "ss" | "shadowsocks" => {
-            out.insert("type".to_string(), json!("shadowsocks"));
-            if let Some(m) = obj.get("cipher").and_then(|v| v.as_str()) {
-                out.insert("method".to_string(), json!(m));
-            }
-            if let Some(pw) = obj.get("password").and_then(|v| v.as_str()) {
-                out.insert("password".to_string(), json!(pw));
-            }
-            "shadowsocks"
-        }
-        "vmess" => {
-            out.insert("type".to_string(), json!("vmess"));
-            if let Some(uuid) = obj.get("uuid").and_then(|v| v.as_str()) {
-                out.insert("uuid".to_string(), json!(uuid));
-            }
-            if let Some(sec) = obj.get("cipher").and_then(|v| v.as_str()) {
-                out.insert("security".to_string(), json!(sec));
-            }
-            if let Some(aid) = obj.get("alterId").and_then(|v| v.as_u64()) {
-                out.insert("alter_id".to_string(), json!(aid));
-            }
-            apply_clash_tls_and_transport(obj, &mut out);
-            "vmess"
-        }
-        "vless" => {
-            out.insert("type".to_string(), json!("vless"));
-            if let Some(uuid) = obj.get("uuid").and_then(|v| v.as_str()) {
-                out.insert("uuid".to_string(), json!(uuid));
-            }
-            if let Some(flow) = obj.get("flow").and_then(|v| v.as_str()) {
-                if !flow.is_empty() {
-                    out.insert("flow".to_string(), json!(flow));
-                }
-            }
-            apply_clash_tls_and_transport(obj, &mut out);
-            "vless"
-        }
-        "trojan" => {
-            out.insert("type".to_string(), json!("trojan"));
-            if let Some(pw) = obj.get("password").and_then(|v| v.as_str()) {
-                out.insert("password".to_string(), json!(pw));
-            }
-            apply_clash_tls_and_transport(obj, &mut out);
-            "trojan"
-        }
-        "hysteria2" => {
-            out.insert("type".to_string(), json!("hysteria2"));
-            if let Some(pw) = obj.get("password").and_then(|v| v.as_str()) {
-                out.insert("password".to_string(), json!(pw));
-            }
-            apply_clash_tls_and_transport(obj, &mut out);
-            "hysteria2"
-        }
-        "hysteria" => {
-            out.insert("type".to_string(), json!("hysteria"));
-            if let Some(pw) = obj
-                .get("auth-str")
-                .or_else(|| obj.get("auth_str"))
-                .and_then(|v| v.as_str())
-            {
-                out.insert("auth_str".to_string(), json!(pw));
-            }
-            apply_clash_tls_and_transport(obj, &mut out);
-            "hysteria"
-        }
-        "tuic" => {
-            out.insert("type".to_string(), json!("tuic"));
-            if let Some(uuid) = obj.get("uuid").and_then(|v| v.as_str()) {
-                out.insert("uuid".to_string(), json!(uuid));
-            }
-            if let Some(pw) = obj.get("password").and_then(|v| v.as_str()) {
-                out.insert("password".to_string(), json!(pw));
-            }
-            apply_clash_tls_and_transport(obj, &mut out);
-            "tuic"
-        }
-        "anytls" => {
-            out.insert("type".to_string(), json!("anytls"));
-            if let Some(pw) = obj.get("password").and_then(|v| v.as_str()) {
-                out.insert("password".to_string(), json!(pw));
-            }
-            apply_clash_tls_and_transport(obj, &mut out);
-            "anytls"
-        }
-        "naive" => {
-            out.insert("type".to_string(), json!("naive"));
-            if let Some(u) = obj.get("username").and_then(|v| v.as_str()) {
-                out.insert("username".to_string(), json!(u));
-            }
-            if let Some(pw) = obj.get("password").and_then(|v| v.as_str()) {
-                out.insert("password".to_string(), json!(pw));
-            }
-            apply_clash_tls_and_transport(obj, &mut out);
-            "naive"
-        }
-        "http" => {
-            out.insert("type".to_string(), json!("http"));
-            if let Some(u) = obj.get("username").and_then(|v| v.as_str()) {
-                out.insert("username".to_string(), json!(u));
-            }
-            if let Some(pw) = obj.get("password").and_then(|v| v.as_str()) {
-                out.insert("password".to_string(), json!(pw));
-            }
-            "http"
-        }
-        "socks5" | "socks" => {
-            out.insert("type".to_string(), json!("socks"));
-            if let Some(u) = obj.get("username").and_then(|v| v.as_str()) {
-                out.insert("username".to_string(), json!(u));
-            }
-            if let Some(pw) = obj.get("password").and_then(|v| v.as_str()) {
-                out.insert("password".to_string(), json!(pw));
-            }
-            "socks"
-        }
-        other => return Err(format!("unsupported Clash proxy type '{other}'")),
-    };
-
-    Ok((sb_type.to_string(), Value::Object(out)))
-}
-
-fn apply_clash_tls_and_transport(src: &Map<String, Value>, dst: &mut Map<String, Value>) {
-    let tls_enabled = src.get("tls").and_then(|v| v.as_bool()).unwrap_or(false)
-        || matches!(
-            src.get("type").and_then(|v| v.as_str()),
-            Some("trojan" | "hysteria" | "hysteria2" | "tuic" | "anytls" | "naive")
-        );
-
-    if tls_enabled {
-        let mut tls = Map::new();
-        tls.insert("enabled".to_string(), json!(true));
-        if let Some(sni) = src
-            .get("servername")
-            .or_else(|| src.get("sni"))
-            .and_then(|v| v.as_str())
-        {
-            if !sni.is_empty() {
-                tls.insert("server_name".to_string(), json!(sni));
-            }
-        }
-        if let Some(insecure) = src.get("skip-cert-verify").and_then(|v| v.as_bool()) {
-            tls.insert("insecure".to_string(), json!(insecure));
-        }
-        if let Some(fp) = src.get("client-fingerprint").and_then(|v| v.as_str()) {
-            tls.insert("utls".to_string(), json!({ "enabled": true, "fingerprint": fp }));
-        }
-        if let Some(reality) = src.get("reality-opts").and_then(|v| v.as_object()) {
-            let mut r = Map::new();
-            r.insert("enabled".to_string(), json!(true));
-            if let Some(pk) = reality.get("public-key").and_then(|v| v.as_str()) {
-                r.insert("public_key".to_string(), json!(pk));
-            }
-            if let Some(sid) = reality.get("short-id").and_then(|v| v.as_str()) {
-                r.insert("short_id".to_string(), json!(sid));
-            }
-            tls.insert("reality".to_string(), Value::Object(r));
-        }
-        dst.insert("tls".to_string(), Value::Object(tls));
-    }
-
-    if let Some(network) = src.get("network").and_then(|v| v.as_str()) {
-        match network {
-            "ws" => {
-                let mut tr = Map::new();
-                tr.insert("type".to_string(), json!("ws"));
-                if let Some(opts) = src.get("ws-opts").and_then(|v| v.as_object()) {
-                    if let Some(path) = opts.get("path").and_then(|v| v.as_str()) {
-                        tr.insert("path".to_string(), json!(path));
-                    }
-                    if let Some(headers) = opts.get("headers") {
-                        tr.insert("headers".to_string(), headers.clone());
-                    }
-                }
-                dst.insert("transport".to_string(), Value::Object(tr));
-            }
-            "grpc" => {
-                let mut tr = Map::new();
-                tr.insert("type".to_string(), json!("grpc"));
-                if let Some(opts) = src.get("grpc-opts").and_then(|v| v.as_object()) {
-                    if let Some(sn) = opts.get("grpc-service-name").and_then(|v| v.as_str()) {
-                        tr.insert("service_name".to_string(), json!(sn));
-                    }
-                }
-                dst.insert("transport".to_string(), Value::Object(tr));
-            }
-            "httpupgrade" => {
-                let mut tr = Map::new();
-                tr.insert("type".to_string(), json!("httpupgrade"));
-                dst.insert("transport".to_string(), Value::Object(tr));
-            }
-            _ => {}
-        }
-    }
 }
 
 /// Reconcile selected outbounds after a subscription refresh:

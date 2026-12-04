@@ -176,6 +176,8 @@ pub struct DnsConfig {
     pub proxy_server: String,
     #[serde(default = "default_dns_strategy")]
     pub strategy: String,
+    #[serde(default)]
+    pub ipv4_only_domains: Vec<String>,
     #[serde(default = "default_fakeip_range")]
     pub fakeip_range: String,
     #[serde(default = "default_fakeip_range6")]
@@ -236,6 +238,7 @@ impl Default for DnsConfig {
             local_server: default_local_dns(),
             proxy_server: default_proxy_dns(),
             strategy: default_dns_strategy(),
+            ipv4_only_domains: Vec::new(),
             fakeip_range: default_fakeip_range(),
             fakeip_range6: default_fakeip_range6(),
             fakeip_excludes: default_fakeip_excludes(),
@@ -391,7 +394,7 @@ impl AppConfig {
     pub fn patch_settings(&self, section: &str, values: &serde_json::Value) -> Result<Self, String> {
         let values = values.as_object().ok_or("settings values must be an object")?;
         let (target, allowed): (&str, &[&str]) = match section {
-            "dns" => ("dns", &["local_server", "proxy_server", "strategy", "fakeip_range"]),
+            "dns" => ("dns", &["local_server", "proxy_server", "strategy", "fakeip_range", "ipv4_only_domains"]),
             "tun" => ("", &["transparent_route_mode", "mtu", "stack", "router_self_proxy"]),
             "core" => ("core", &["binary_path", "proxy_first_fetch"]),
             "rulesets" => ("rule_set_urls", &["geosite-private", "geosite-cn", "geoip-cn", "geosite-geolocation-!cn"]),
@@ -441,6 +444,16 @@ impl AppConfig {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.dns.ipv4_only_domains.len() > 256 {
+            return Err("IPv4 域名策略最多支持 256 项".into());
+        }
+        for domain in &self.dns.ipv4_only_domains {
+            if domain.is_empty() || domain.len() > 253 || domain.split('.').any(|label|
+                label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-')
+                    || !label.chars().all(|character| character.is_ascii_alphanumeric() || character == '-')) {
+                return Err(format!("无效的 IPv4 策略域名：{domain}，请填写普通域名，不含协议或通配符"));
+            }
+        }
         if self.custom_rule_sets.len() > 32 { return Err("最多支持 32 个自定义规则集".into()); }
         let mut total_bytes = 0;
         for (tag, set) in &self.custom_rule_sets {
