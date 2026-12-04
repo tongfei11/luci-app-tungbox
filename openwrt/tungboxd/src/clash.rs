@@ -14,6 +14,77 @@ const NETWORK_FIELD_TYPES: [&str; 7] = [
     "hysteria2",
 ];
 const MULTIPLEX_TYPES: [&str; 4] = ["shadowsocks", "vmess", "vless", "trojan"];
+const SS_METHODS: [&str; 18] = [
+    "2022-blake3-aes-128-gcm",
+    "2022-blake3-aes-256-gcm",
+    "2022-blake3-chacha20-poly1305",
+    "none",
+    "aes-128-gcm",
+    "aes-192-gcm",
+    "aes-256-gcm",
+    "chacha20-ietf-poly1305",
+    "xchacha20-ietf-poly1305",
+    "aes-128-ctr",
+    "aes-192-ctr",
+    "aes-256-ctr",
+    "aes-128-cfb",
+    "aes-192-cfb",
+    "aes-256-cfb",
+    "rc4-md5",
+    "chacha20-ietf",
+    "xchacha20",
+];
+const VMESS_SECURITY: [&str; 5] = ["auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305"];
+const UTLS_FINGERPRINTS: [&str; 10] = [
+    "chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random", "randomized",
+];
+const UNSUPPORTED_TLS_WRAPPERS: [&str; 4] = ["shadow-tls-opts", "restls-opts", "jls-opts", "tlsmirror-opts"];
+const NAIVE_UNSUPPORTED: &str = "naive outbound is not compiled into the OpenWrt sing-box package";
+
+fn is_supported_ss_method(method: &str) -> bool {
+    SS_METHODS.contains(&method)
+}
+
+/// YAML parses `360` as a number, so accept scalar numbers as text too.
+pub fn scalar_text(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn normalize_fingerprint(value: &str) -> Option<String> {
+    let lower = value.trim().to_ascii_lowercase();
+    UTLS_FINGERPRINTS.contains(&lower.as_str()).then_some(lower)
+}
+
+/// Clash passes ECH configs as bare base64; sing-box expects PEM lines.
+fn ech_config_lines(value: &str) -> Option<Vec<String>> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("-----BEGIN") {
+        return Some(trimmed.lines().map(|line| line.trim().to_string()).filter(|l| !l.is_empty()).collect());
+    }
+    let body: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    if !body.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')) {
+        return None;
+    }
+    let mut lines = vec!["-----BEGIN ECH CONFIGS-----".to_string()];
+    lines.extend(body.as_bytes().chunks(64).map(|chunk| String::from_utf8_lossy(chunk).into_owned()));
+    lines.push("-----END ECH CONFIGS-----".to_string());
+    Some(lines)
+}
+
+fn pem_lines(value: &str) -> Result<Vec<String>, String> {
+    let trimmed = value.trim();
+    if !trimmed.starts_with("-----BEGIN") {
+        return Err("certificate or key file paths are not supported; inline PEM only".to_string());
+    }
+    Ok(trimmed.lines().map(|line| line.trim().to_string()).filter(|l| !l.is_empty()).collect())
+}
 
 fn get_str<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
     keys.iter()
@@ -137,6 +208,11 @@ pub fn convert_clash_proxy(
     if obj.get("dialer-proxy").is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
         return Err("dialer-proxy chains are not supported".to_string());
     }
+    for key in UNSUPPORTED_TLS_WRAPPERS {
+        if obj.get(key).is_some_and(|v| v.as_object().is_some_and(|o| !o.is_empty())) {
+            return Err(format!("{key} is not supported"));
+        }
+    }
 
     let mut out = Map::new();
     out.insert("tag".to_string(), json!(name));
@@ -151,13 +227,18 @@ pub fn convert_clash_proxy(
         other => return Err(format!("unsupported Clash proxy type '{other}'")),
     };
     out.insert("type".to_string(), json!(sb_type));
+    if sb_type == "naive" {
+        return Err(NAIVE_UNSUPPORTED.to_string());
+    }
 
     let mut has_flow = false;
     match sb_type {
         "shadowsocks" => {
-            if let Some(method) = get_str(obj, &["cipher"]) {
-                out.insert("method".to_string(), json!(method));
+            let method = get_str(obj, &["cipher"]).ok_or_else(|| "missing Shadowsocks cipher".to_string())?;
+            if !is_supported_ss_method(method) {
+                return Err(format!("unsupported Shadowsocks cipher '{method}'"));
             }
+            out.insert("method".to_string(), json!(method));
             if let Some(password) = get_str(obj, &["password"]) {
                 out.insert("password".to_string(), json!(password));
             }
@@ -165,15 +246,19 @@ pub fn convert_clash_proxy(
             if get_bool(obj, &["udp-over-tcp"]).unwrap_or(false) {
                 let mut uot = Map::new();
                 uot.insert("enabled".to_string(), json!(true));
-                if let Some(version) = get_u64(obj, &["udp-over-tcp-version"]).filter(|v| *v == 1 || *v == 2) {
-                    uot.insert("version".to_string(), json!(version));
-                }
+                let version = get_u64(obj, &["udp-over-tcp-version"]).filter(|v| *v == 1 || *v == 2).unwrap_or(1);
+                uot.insert("version".to_string(), json!(version));
                 out.insert("udp_over_tcp".to_string(), Value::Object(uot));
             }
         }
         "vmess" => {
             insert_str(&mut out, "uuid", obj, &["uuid"]);
-            insert_str(&mut out, "security", obj, &["cipher"]);
+            if let Some(security) = get_str(obj, &["cipher"]) {
+                if !VMESS_SECURITY.contains(&security) {
+                    return Err(format!("unsupported VMess cipher '{security}'"));
+                }
+                out.insert("security".to_string(), json!(security));
+            }
             if let Some(alter_id) = get_u64(obj, &["alterId", "alter-id"]) {
                 out.insert("alter_id".to_string(), json!(alter_id));
             }
@@ -188,6 +273,9 @@ pub fn convert_clash_proxy(
         "vless" => {
             insert_str(&mut out, "uuid", obj, &["uuid"]);
             if let Some(flow) = get_str(obj, &["flow"]) {
+                if flow != "xtls-rprx-vision" {
+                    return Err(format!("unsupported VLESS flow '{flow}'"));
+                }
                 has_flow = true;
                 out.insert("flow".to_string(), json!(flow));
             }
@@ -196,10 +284,22 @@ pub fn convert_clash_proxy(
             }
             apply_packet_encoding(obj, &mut out);
         }
-        "trojan" => insert_str(&mut out, "password", obj, &["password"]),
+        "trojan" => {
+            if obj.get("ss-opts").and_then(|v| v.as_object()).is_some_and(|o| get_bool(o, &["enabled"]).unwrap_or(false)) {
+                return Err("trojan-go Shadowsocks AEAD (ss-opts) is not supported".to_string());
+            }
+            insert_str(&mut out, "password", obj, &["password"]);
+        }
         "hysteria2" => {
             insert_str(&mut out, "password", obj, &["password"]);
             apply_hysteria_bandwidth(obj, &mut out);
+            if obj
+                .get("realm-opts")
+                .and_then(|v| v.as_object())
+                .is_some_and(|o| get_bool(o, &["enable"]).unwrap_or(false))
+            {
+                return Err("hysteria2 realm-opts is not supported".to_string());
+            }
             if let Some(obfs) = get_str(obj, &["obfs"]) {
                 if !obfs.eq_ignore_ascii_case("salamander") {
                     return Err(format!("unsupported hysteria2 obfs '{obfs}'"));
@@ -220,6 +320,18 @@ pub fn convert_clash_proxy(
                 return Err("hysteria protocol other than udp is not supported".to_string());
             }
             apply_hysteria_bandwidth(obj, &mut out);
+            if !out.contains_key("up_mbps") || !out.contains_key("down_mbps") {
+                return Err("hysteria requires up and down bandwidth".to_string());
+            }
+            if let Some(value) = get_u64(obj, &["recv-window-conn", "recv_window_conn"]).filter(|v| *v > 0) {
+                out.insert("recv_window_conn".to_string(), json!(value));
+            }
+            if let Some(value) = get_u64(obj, &["recv-window", "recv_window"]).filter(|v| *v > 0) {
+                out.insert("recv_window".to_string(), json!(value));
+            }
+            if get_bool(obj, &["disable_mtu_discovery", "disable-mtu-discovery"]).unwrap_or(false) {
+                out.insert("disable_mtu_discovery".to_string(), json!(true));
+            }
             insert_str(&mut out, "obfs", obj, &["obfs"]);
             apply_hysteria_ports(obj, &mut out);
         }
@@ -229,11 +341,19 @@ pub fn convert_clash_proxy(
             }
             insert_str(&mut out, "uuid", obj, &["uuid"]);
             insert_str(&mut out, "password", obj, &["password"]);
-            insert_str(&mut out, "congestion_control", obj, &["congestion-controller", "congestion_controller"]);
+            if let Some(control) = get_str(obj, &["congestion-controller", "congestion_controller"]) {
+                if !matches!(control, "cubic" | "new_reno" | "bbr") {
+                    return Err(format!("unsupported TUIC congestion controller '{control}'"));
+                }
+                out.insert("congestion_control".to_string(), json!(control));
+            }
             if get_bool(obj, &["udp-over-stream"]).unwrap_or(false) {
                 out.insert("udp_over_stream".to_string(), json!(true));
-            } else {
-                insert_str(&mut out, "udp_relay_mode", obj, &["udp-relay-mode"]);
+            } else if let Some(mode) = get_str(obj, &["udp-relay-mode"]) {
+                if !matches!(mode, "native" | "quic") {
+                    return Err(format!("unsupported TUIC udp-relay-mode '{mode}'"));
+                }
+                out.insert("udp_relay_mode".to_string(), json!(mode));
             }
             if get_bool(obj, &["reduce-rtt"]).unwrap_or(false) {
                 out.insert("zero_rtt_handshake".to_string(), json!(true));
@@ -253,10 +373,19 @@ pub fn convert_clash_proxy(
             if let Some(value) = get_u64(obj, &["min-idle-session"]).filter(|v| *v > 0) {
                 out.insert("min_idle_session".to_string(), json!(value));
             }
+            insert_str(&mut out, "client_metadata", obj, &["client-metadata"]);
         }
-        "naive" | "http" | "socks" => {
+        "http" | "socks" => {
             insert_str(&mut out, "username", obj, &["username"]);
             insert_str(&mut out, "password", obj, &["password"]);
+            if sb_type == "socks" && get_bool(obj, &["tls"]).unwrap_or(false) {
+                return Err("SOCKS over TLS is not supported".to_string());
+            }
+            if sb_type == "http" {
+                if let Some(headers) = obj.get("headers").filter(|v| v.as_object().is_some_and(|o| !o.is_empty())) {
+                    out.insert("headers".to_string(), headers.clone());
+                }
+            }
         }
         _ => {}
     }
@@ -302,7 +431,13 @@ fn apply_hysteria_bandwidth(src: &Map<String, Value>, out: &mut Map<String, Valu
 fn apply_hysteria_ports(src: &Map<String, Value>, out: &mut Map<String, Value>) {
     if let Some(ports) = ["ports", "mport"].iter().find_map(|key| src.get(*key)).and_then(server_ports) {
         out.insert("server_ports".to_string(), json!(ports));
-        if let Some(interval) = src.get("hop-interval").and_then(|v| duration_value(v, "s")) {
+        let interval = src.get("hop-interval").and_then(|value| match value {
+            Value::String(s) if s.contains('-') => {
+                s.split_once('-').and_then(|(low, _)| duration_value(&json!(low.trim()), "s"))
+            }
+            other => duration_value(other, "s"),
+        });
+        if let Some(interval) = interval {
             out.insert("hop_interval".to_string(), json!(interval));
         }
     }
@@ -365,13 +500,10 @@ fn apply_clash_tls(
     if !tls_enabled {
         return Ok(());
     }
-    if src
+    let ech = src
         .get("ech-opts")
         .and_then(|v| v.as_object())
-        .is_some_and(|ech| get_bool(ech, &["enable"]).unwrap_or(false))
-    {
-        return Err("ECH is not supported yet".to_string());
-    }
+        .filter(|ech| get_bool(ech, &["enable"]).unwrap_or(false));
     let insecure = get_bool(src, &["skip-cert-verify"]);
     if get_str(src, &["fingerprint"]).is_some() && insecure == Some(true) {
         return Err("certificate fingerprint pinning is not supported".to_string());
@@ -394,12 +526,33 @@ fn apply_clash_tls(
     if sb_type == "tuic" && get_bool(src, &["disable-sni"]).unwrap_or(false) {
         tls.insert("disable_sni".to_string(), json!(true));
     }
-    let fingerprint = get_str(src, &["client-fingerprint"])
-        .or(default_fingerprint)
-        .or(reality.map(|_| "chrome"))
+    let fingerprint = scalar_text(src.get("client-fingerprint"))
+        .and_then(|value| normalize_fingerprint(&value))
+        .or_else(|| default_fingerprint.and_then(normalize_fingerprint))
+        .or_else(|| reality.map(|_| "chrome".to_string()))
         .filter(|_| !QUIC_TYPES.contains(&sb_type));
     if let Some(fingerprint) = fingerprint {
         tls.insert("utls".to_string(), json!({ "enabled": true, "fingerprint": fingerprint }));
+    }
+    if let Some(ech) = ech {
+        let mut value = Map::new();
+        value.insert("enabled".to_string(), json!(true));
+        if let Some(config) = get_str(ech, &["config"]) {
+            let lines = ech_config_lines(config).ok_or_else(|| "invalid ECH config".to_string())?;
+            value.insert("config".to_string(), json!(lines));
+        }
+        insert_str(&mut value, "query_server_name", ech, &["query-server-name"]);
+        tls.insert("ech".to_string(), Value::Object(value));
+    }
+    let client_cert = get_str(src, &["certificate"]);
+    let client_key = get_str(src, &["private-key"]);
+    match (client_cert, client_key) {
+        (Some(cert), Some(key)) => {
+            tls.insert("client_certificate".to_string(), json!(pem_lines(cert)?));
+            tls.insert("client_key".to_string(), json!(pem_lines(key)?));
+        }
+        (None, None) => {}
+        _ => return Err("mTLS requires both certificate and private-key".to_string()),
     }
     if let Some(reality) = reality {
         let mut value = Map::new();
@@ -424,9 +577,7 @@ fn apply_clash_transport(src: &Map<String, Value>, out: &mut Map<String, Value>)
             transport.insert("type".to_string(), json!(if upgrade { "httpupgrade" } else { "ws" }));
             if let Some(opts) = opts {
                 insert_str(&mut transport, "path", opts, &["path"]);
-                if let Some(headers) = opts.get("headers").filter(|v| v.is_object()) {
-                    transport.insert("headers".to_string(), headers.clone());
-                }
+                insert_headers(&mut transport, opts, upgrade);
                 if !upgrade {
                     if let Some(size) = get_u64(opts, &["max-early-data"]).filter(|v| *v > 0) {
                         transport.insert("max_early_data".to_string(), json!(size));
@@ -439,15 +590,16 @@ fn apply_clash_transport(src: &Map<String, Value>, out: &mut Map<String, Value>)
             transport.insert("type".to_string(), json!("grpc"));
             if let Some(opts) = opts_of(&["grpc-opts", "grpc-opt"]) {
                 insert_str(&mut transport, "service_name", opts, &["grpc-service-name"]);
+                if let Some(interval) = opts.get("ping-interval").and_then(|v| duration_value(v, "s")) {
+                    transport.insert("idle_timeout".to_string(), json!(interval));
+                }
             }
         }
         "httpupgrade" => {
             transport.insert("type".to_string(), json!("httpupgrade"));
             if let Some(opts) = opts_of(&["httpupgrade-opts", "http-upgrade-opts", "ws-opts"]) {
                 insert_str(&mut transport, "path", opts, &["path"]);
-                if let Some(headers) = opts.get("headers").filter(|v| v.is_object()) {
-                    transport.insert("headers".to_string(), headers.clone());
-                }
+                insert_headers(&mut transport, opts, true);
             }
         }
         "h2" => {
@@ -487,6 +639,26 @@ fn apply_clash_transport(src: &Map<String, Value>, out: &mut Map<String, Value>)
     Ok(())
 }
 
+/// HTTPUpgrade sends its Host from the dedicated `host` field, so lift a `Host` header into it.
+fn insert_headers(transport: &mut Map<String, Value>, opts: &Map<String, Value>, lift_host: bool) {
+    let Some(headers) = opts.get("headers").and_then(|v| v.as_object()) else {
+        return;
+    };
+    let mut rest = Map::new();
+    for (key, value) in headers {
+        if lift_host && key.eq_ignore_ascii_case("host") {
+            if let Some(host) = string_list(value).into_iter().next() {
+                transport.insert("host".to_string(), json!(host));
+            }
+        } else {
+            rest.insert(key.clone(), value.clone());
+        }
+    }
+    if !rest.is_empty() {
+        transport.insert("headers".to_string(), Value::Object(rest));
+    }
+}
+
 fn apply_dial_and_multiplex(
     src: &Map<String, Value>,
     sb_type: &str,
@@ -502,7 +674,7 @@ fn apply_dial_and_multiplex(
     if get_bool(src, &["udp"]) == Some(false) && NETWORK_FIELD_TYPES.contains(&sb_type) {
         out.insert("network".to_string(), json!("tcp"));
     }
-    if !MULTIPLEX_TYPES.contains(&sb_type) || has_flow {
+    if !MULTIPLEX_TYPES.contains(&sb_type) || has_flow || out.contains_key("udp_over_tcp") {
         return;
     }
     let Some(smux) = src.get("smux").and_then(|v| v.as_object()) else {
@@ -533,6 +705,13 @@ fn apply_dial_and_multiplex(
     if get_bool(smux, &["padding"]).unwrap_or(false) {
         mux.insert("padding".to_string(), json!(true));
     }
+    if let Some(brutal) = smux.get("brutal-opts").and_then(|v| v.as_object()) {
+        let up = brutal.get("up").and_then(parse_mbps);
+        let down = brutal.get("down").and_then(parse_mbps);
+        if let (true, Some(up), Some(down)) = (get_bool(brutal, &["enabled"]).unwrap_or(false), up, down) {
+            mux.insert("brutal".to_string(), json!({ "enabled": true, "up_mbps": up, "down_mbps": down }));
+        }
+    }
     out.insert("multiplex".to_string(), Value::Object(mux));
 }
 
@@ -555,10 +734,76 @@ pub fn sanitize_singbox_outbound(outbound: &mut Value) -> Result<(), String> {
         "inet6_bind_address",
         "routing_mark",
         "netns",
+        "network_strategy",
+        "network_type",
+        "fallback_network_type",
         "domain_resolver",
         "domain_strategy",
     ] {
         obj.remove(key);
+    }
+    validate_and_normalize_singbox_fields(obj)?;
+    Ok(())
+}
+
+/// Reject values the kernel refuses at startup (one bad node would invalidate the whole generated
+/// config) and drop field combinations that sing-box documents as conflicting.
+fn validate_and_normalize_singbox_fields(obj: &mut Map<String, Value>) -> Result<(), String> {
+    let ty = obj.get("type").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+    let text = |obj: &Map<String, Value>, key: &str| obj.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    match ty.as_str() {
+        "naive" => return Err(NAIVE_UNSUPPORTED.to_string()),
+        "shadowsocks" => {
+            let method = text(obj, "method").unwrap_or_default();
+            if !is_supported_ss_method(&method) {
+                return Err(format!("unsupported Shadowsocks cipher '{method}'"));
+            }
+            if obj.get("udp_over_tcp").is_some_and(|v| v.as_bool() != Some(false)) {
+                obj.remove("multiplex");
+            }
+        }
+        "vmess" => {
+            if let Some(security) = text(obj, "security").filter(|s| !s.is_empty()) {
+                if !VMESS_SECURITY.contains(&security.as_str()) {
+                    return Err(format!("unsupported VMess cipher '{security}'"));
+                }
+            }
+        }
+        "vless" => {
+            if let Some(flow) = text(obj, "flow").filter(|s| !s.is_empty()) {
+                if flow != "xtls-rprx-vision" {
+                    return Err(format!("unsupported VLESS flow '{flow}'"));
+                }
+                obj.remove("multiplex");
+            }
+        }
+        "hysteria" => {
+            let has_rate = |obj: &Map<String, Value>, mbps: &str, text_key: &str| {
+                obj.get(mbps).and_then(|v| v.as_u64()).is_some_and(|v| v > 0)
+                    || obj.get(text_key).is_some_and(|v| !v.is_null())
+            };
+            if !has_rate(obj, "up_mbps", "up") || !has_rate(obj, "down_mbps", "down") {
+                return Err("hysteria requires up and down bandwidth".to_string());
+            }
+        }
+        "tuic" => {
+            if obj.get("udp_over_stream").and_then(|v| v.as_bool()) == Some(true) {
+                obj.remove("udp_relay_mode");
+            }
+        }
+        _ => {}
+    }
+    if let Some(mux) = obj.get_mut("multiplex").and_then(|v| v.as_object_mut()) {
+        if mux.contains_key("max_connections") || mux.contains_key("min_streams") {
+            mux.remove("max_streams");
+        }
+    }
+    if let Some(tls) = obj.get_mut("tls").and_then(|v| v.as_object_mut()) {
+        let reality = tls.get("reality").and_then(|v| v.get("enabled")).and_then(|v| v.as_bool()) == Some(true);
+        let utls = tls.get("utls").and_then(|v| v.get("enabled")).and_then(|v| v.as_bool()) == Some(true);
+        if reality && !utls {
+            tls.insert("utls".to_string(), json!({ "enabled": true, "fingerprint": "chrome" }));
+        }
     }
     Ok(())
 }
@@ -567,7 +812,7 @@ fn contains_path_field(value: &Value) -> bool {
     match value {
         Value::Object(map) => map
             .iter()
-            .any(|(key, value)| key.ends_with("_path") || contains_path_field(value)),
+            .any(|(key, value)| (key.ends_with("_path") && key != "tcp_multi_path") || contains_path_field(value)),
         Value::Array(items) => items.iter().any(contains_path_field),
         _ => false,
     }
@@ -596,6 +841,10 @@ pub fn ensure_unique_tags(outbounds: &mut [Value]) {
         obj.insert("tag".to_string(), json!(tag));
     }
 }
+
+#[cfg(test)]
+#[path = "clash_tests.rs"]
+mod field_tests;
 
 #[cfg(test)]
 mod tests {
@@ -699,7 +948,7 @@ proxies:
 
         let skipped: std::collections::BTreeMap<_, _> =
             preview.skipped.iter().map(|s| (s.name.as_str(), s.reason.as_str())).collect();
-        for name in ["ss-shadow-tls", "xhttp", "pinned", "ech", "chained"] {
+        for name in ["ss-shadow-tls", "xhttp", "pinned", "chained"] {
             assert!(skipped.contains_key(name), "{name} should be skipped");
         }
         assert_eq!(preview.node_count, preview.outbounds.len());

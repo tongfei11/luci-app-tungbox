@@ -333,10 +333,7 @@ fn convert_clash_yaml(doc: &Value, format: &str) -> Result<ImportPreview, String
     let mut outbounds = Vec::new();
     let mut protocols = BTreeMap::new();
     let mut skipped = Vec::new();
-    let default_fingerprint = doc
-        .get("global-client-fingerprint")
-        .and_then(|v| v.as_str())
-        .filter(|v| !v.is_empty());
+    let default_fingerprint = crate::clash::scalar_text(doc.get("global-client-fingerprint"));
 
     for p in proxies {
         let Some(obj) = p.as_object() else {
@@ -353,7 +350,7 @@ fn convert_clash_yaml(doc: &Value, format: &str) -> Result<ImportPreview, String
             .unwrap_or("")
             .to_ascii_lowercase();
 
-        match convert_clash_proxy(obj, &name, &raw_type, default_fingerprint) {
+        match convert_clash_proxy(obj, &name, &raw_type, default_fingerprint.as_deref()) {
             Ok((sb_type, outbound)) => {
                 *protocols.entry(sb_type).or_insert(0) += 1;
                 outbounds.push(outbound);
