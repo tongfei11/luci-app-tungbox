@@ -8,6 +8,16 @@ pub fn generate_singbox_config(
     cfg: &AppConfig,
     proxy_outbounds: &[Value],
 ) -> Result<Value, String> {
+    // Non-runtime callers use loopback as a safe placeholder. Applying a live
+    // configuration must use generate_singbox_config_with_lan_addr below.
+    generate_singbox_config_with_lan_addr(cfg, proxy_outbounds, Some("127.0.0.1"))
+}
+
+pub fn generate_singbox_config_with_lan_addr(
+    cfg: &AppConfig,
+    proxy_outbounds: &[Value],
+    lan_proxy_addr: Option<&str>,
+) -> Result<Value, String> {
     cfg.validate()?;
 
     let mut proxy_tags: Vec<String> = Vec::new();
@@ -55,10 +65,12 @@ pub fn generate_singbox_config(
 
     // Optional LAN proxy inbound: only active when transparent proxy (main switch) is enabled
     if cfg.is_lan_proxy_effective() {
+        let listen_addr = lan_proxy_addr
+            .ok_or_else(|| format!("LAN interface '{}' has no usable IPv4 address", cfg.lan_proxy.interface))?;
         let mut lan_in = json!({
             "type": "mixed",
             "tag": "lan-mixed-in",
-            "listen": cfg.lan_proxy.listen_addr,
+            "listen": listen_addr,
             "listen_port": cfg.lan_proxy.port,
         });
         if cfg.lan_proxy.auth_enabled {

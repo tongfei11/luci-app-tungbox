@@ -16,7 +16,6 @@ return view.extend({
 
 		const enabledCheck = E('input', { type: 'checkbox', checked: (!!lp.enabled) || null });
 		const ifaceInput = E('input', { type: 'text', class: 'cbi-input-text', value: lp.interface || 'br-lan' });
-		const listenInput = E('input', { type: 'text', class: 'cbi-input-text', value: lp.listen_addr || '192.168.1.1' });
 		const portInput = E('input', { type: 'number', class: 'cbi-input-text', value: lp.port || 7890 });
 		const authCheck = E('input', { type: 'checkbox', checked: (!!lp.auth_enabled) || null });
 		const userInput = E('input', { type: 'text', class: 'cbi-input-text', value: lp.username || '' });
@@ -27,10 +26,9 @@ return view.extend({
 
 			E('div', { class: 'cbi-section' }, [
 				E('h3', {}, '端口与安全设置'),
-				E('p', { class: 'cbi-section-descr' }, (st.lan_proxy_effective ? '运行地址：' + st.lan_proxy_addr + '。' : !st.enabled ? '保存设置后，需在首页开启主开关才会生效。' : '') + '仅监听指定 LAN 地址，拒绝 WAN 入站。'),
+				E('p', { class: 'cbi-section-descr' }, 'SOCKS5 和 HTTP 共用此端口。' + (st.lan_proxy_effective ? (st.lan_proxy_addr ? '运行地址：' + st.lan_proxy_addr + '。' : '所选 LAN 接口暂时没有可用 IPv4 地址。') : !st.enabled ? '保存设置后，需在首页开启主开关才会生效。' : '') + '监听地址自动取自所选 LAN 接口，并拒绝其他接口入站。'),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '启用局域网代理'), E('div', { class: 'cbi-value-field' }, enabledCheck)]),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, 'LAN 接口'), E('div', { class: 'cbi-value-field' }, ifaceInput)]),
-				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '监听 LAN IP'), E('div', { class: 'cbi-value-field' }, listenInput)]),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '端口'), E('div', { class: 'cbi-value-field' }, portInput)]),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '启用账密认证'), E('div', { class: 'cbi-value-field' }, authCheck)]),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '用户名'), E('div', { class: 'cbi-value-field' }, userInput)]),
@@ -42,7 +40,6 @@ return view.extend({
 							const next = JSON.parse(JSON.stringify(activeCfg));
 							next.lan_proxy.enabled = enabledCheck.checked;
 							next.lan_proxy.interface = ifaceInput.value.trim();
-							next.lan_proxy.listen_addr = listenInput.value.trim();
 							next.lan_proxy.port = parseInt(portInput.value, 10) || 7890;
 							next.lan_proxy.auth_enabled = authCheck.checked;
 							next.lan_proxy.username = userInput.value.trim();

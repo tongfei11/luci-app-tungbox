@@ -1,4 +1,4 @@
-use crate::{config::AppConfig, core_mgr::inspect_core, generator::generate_singbox_config, nftables::render_nftables_ruleset, state::{DaemonState,RuntimeApplier}, subscription::load_subscription_outbounds};
+use crate::{config::AppConfig, core_mgr::inspect_core, generator::generate_singbox_config_with_lan_addr, nftables::render_nftables_ruleset, state::{DaemonState,RuntimeApplier}, subscription::load_subscription_outbounds};
 use serde_json::{json,Value};
 use std::{fs,path::Path,process::Command};
 
@@ -33,7 +33,12 @@ pub fn update(state: &mut DaemonState, applier: &dyn RuntimeApplier) -> Result<V
     let package_before=apk(&["info","-v","--installed","sing-box"],"5")?;
     if package_before.trim().is_empty() { return Err("sing-box 未由 APK 管理，无法自动更新".into()); }
     let outbounds=cfg.active_subscription.as_deref().and_then(|id|load_subscription_outbounds(&state.data_dir,id).ok()).unwrap_or_default();
-    let generated=generate_singbox_config(&cfg,&outbounds)?;
+    let lan_proxy_addr = if cfg.is_lan_proxy_effective() {
+        Some(crate::network::interface_ipv4(&cfg.lan_proxy.interface)?.to_string())
+    } else {
+        None
+    };
+    let generated=generate_singbox_config_with_lan_addr(&cfg,&outbounds,lan_proxy_addr.as_deref())?;
     fs::create_dir_all(&state.run_dir).map_err(|e|e.to_string())?;
     let backup=state.run_dir.join("sing-box.before-update");
     fs::copy(&cfg.core.binary_path,&backup).map_err(|e|format!("备份旧内核失败：{e}"))?;

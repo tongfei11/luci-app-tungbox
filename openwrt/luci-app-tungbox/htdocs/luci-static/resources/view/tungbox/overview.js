@@ -113,7 +113,7 @@ return view.extend({
             E('div', { class: 'tb-overview-status', 'aria-label':'当前运行状态' }, [
                 E('strong', {class: st.enabled ? 'tb-running' : ''}, st.enabled ? '透明代理已启用' : '透明代理已停用'),
                 E('span', {}, ({rule:'规则模式',global:'全局模式',direct:'直连模式'}[st.outbound_mode] || '未知模式') + ' · ' + (st.dns_mode === 'fakeip' ? 'Fake-IP' : 'Redir-Host')),
-                E('span', {}, '局域网代理：' + (st.lan_proxy_effective ? st.lan_proxy_addr : '未启用')),
+                E('span', {}, '局域网代理：' + (st.lan_proxy_effective ? (st.lan_proxy_addr || '接口无可用 IPv4 地址') : '未启用')),
                 E('span', { class:'tb-component-versions' }, 'TungBox ' + (component.tungbox_version || '未知版本') + ' · sing-box ' + (component.version || '未安装'))
             ]),
             E('div', { class: 'cbi-section tb-basic-settings' }, [

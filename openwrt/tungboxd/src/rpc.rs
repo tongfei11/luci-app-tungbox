@@ -94,6 +94,14 @@ pub fn dispatch_rpc(
     match req.method.as_str() {
         "status" => {
             let pending = req_pending_task(state);
+            let lan_proxy_addr = if state.active_config.is_lan_proxy_effective() {
+                crate::network::interface_ipv4(&state.active_config.lan_proxy.interface)
+                    .ok()
+                    .map(|addr| format!("{}:{}", addr, state.active_config.lan_proxy.port))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             RpcResponse::ok(json!({
                 "enabled": state.active_config.enabled,
                 "outbound_mode": state.active_config.outbound_mode,
@@ -101,7 +109,7 @@ pub fn dispatch_rpc(
                 "active_subscription": state.active_config.active_subscription,
                 "lan_proxy_configured": state.active_config.lan_proxy.enabled,
                 "lan_proxy_effective": state.active_config.is_lan_proxy_effective(),
-                "lan_proxy_addr": format!("{}:{}", state.active_config.lan_proxy.listen_addr, state.active_config.lan_proxy.port),
+                "lan_proxy_addr": lan_proxy_addr,
                 "desired_revision": state.desired_config.revision,
                 "active_revision": state.active_config.revision,
                 "confirmed_revision": state.last_known_good.revision,

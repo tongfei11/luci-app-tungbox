@@ -80,8 +80,6 @@ pub struct LanProxyConfig {
     pub enabled: bool,
     #[serde(default = "default_lan_iface")]
     pub interface: String,
-    #[serde(default = "default_lan_listen")]
-    pub listen_addr: String,
     #[serde(default = "default_lan_port")]
     pub port: u16,
     #[serde(default)]
@@ -95,9 +93,6 @@ pub struct LanProxyConfig {
 fn default_lan_iface() -> String {
     "br-lan".to_string()
 }
-fn default_lan_listen() -> String {
-    "192.168.1.1".to_string()
-}
 fn default_lan_port() -> u16 {
     7890
 }
@@ -107,7 +102,6 @@ impl Default for LanProxyConfig {
         Self {
             enabled: false,
             interface: default_lan_iface(),
-            listen_addr: default_lan_listen(),
             port: default_lan_port(),
             auth_enabled: false,
             username: String::new(),
@@ -487,11 +481,6 @@ impl AppConfig {
         }
         if self.lan_proxy.port == 0 {
             return Err("LAN proxy port cannot be 0".to_string());
-        }
-        if self.lan_proxy.listen_addr == "0.0.0.0" || self.lan_proxy.listen_addr == "::" {
-            return Err(
-                "LAN proxy must bind to a specific LAN address, not 0.0.0.0 or ::".to_string(),
-            );
         }
         if self.lan_proxy.auth_enabled
             && (self.lan_proxy.username.trim().is_empty()

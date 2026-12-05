@@ -365,7 +365,7 @@ fn connectivity_result(output: &str, success: bool) -> Value {
 /// Only fixed public favicon targets are accepted; never forward arbitrary URLs.
 pub fn check_site(target: &str) -> Result<Value,String> {
     let url=connectivity_target(target).ok_or_else(||"不支持的检测目标".to_string())?;
-    let output=Command::new("curl").args(["-sSI","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","6","--noproxy","*","-o","/dev/null","-w","%{http_code} %{time_total} %{time_connect} %{time_appconnect}","--",url]).output().map_err(|e|format!("无法执行访问检查：{e}"))?;
+    let output=Command::new("curl").args(["-sSI","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","6","--proxy","http://127.0.0.1:17890","--noproxy","","-o","/dev/null","-w","%{http_code} %{time_total} %{time_connect} %{time_appconnect}","--",url]).output().map_err(|e|format!("无法执行访问检查：{e}"))?;
     Ok(connectivity_result(&String::from_utf8_lossy(&output.stdout),output.status.success()))
 }
 #[cfg(test)] mod dns_probe_tests {
@@ -437,7 +437,7 @@ pub fn probe_ip(provider: &str) -> Result<Value,String> {
     let base=ip_probe_url(provider).ok_or_else(||"不支持的 IP 查询来源".to_string())?;
     let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
     let url=format!("{base}{}z={nonce}",if base.contains('?'){"&"}else{"?"});
-    let output=Command::new("curl").args(["-fsSL","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","8","--max-filesize","262144","--noproxy","*","-A","Mozilla/5.0 TungBox IP Check","--",&url]).output().map_err(|e|format!("无法查询 IP：{e}"))?;
+    let output=Command::new("curl").args(["-fsSL","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","8","--max-filesize","262144","--proxy","http://127.0.0.1:17890","--noproxy","","-A","Mozilla/5.0 TungBox IP Check","--",&url]).output().map_err(|e|format!("无法查询 IP：{e}"))?;
     if !output.status.success() {return Err(format!("IP 查询失败或超时：{}",String::from_utf8_lossy(&output.stderr).chars().take(180).collect::<String>()));}
     parse_ip_probe(provider,&output.stdout)
 }

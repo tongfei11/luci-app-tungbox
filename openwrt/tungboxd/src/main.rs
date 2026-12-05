@@ -4,6 +4,7 @@ mod core_mgr;
 mod core_update;
 mod generator;
 mod nftables;
+mod network;
 mod rpc;
 mod rulesets;
 mod state;

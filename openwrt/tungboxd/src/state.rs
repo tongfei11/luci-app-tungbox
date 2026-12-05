@@ -1,5 +1,4 @@
 use crate::config::AppConfig;
-use crate::generator::generate_singbox_config;
 use crate::nftables::{cleanup_nftables_and_routes, render_nftables_ruleset};
 use crate::subscription::load_subscription_outbounds;
 use serde::{Deserialize, Serialize};
@@ -645,7 +644,16 @@ impl DaemonState {
     }
 
     fn runtime_config(&self, cfg: &AppConfig, outbounds: &[Value]) -> Result<Value, String> {
-        let mut doc = generate_singbox_config(cfg, outbounds)?;
+        let lan_proxy_addr = if cfg.is_lan_proxy_effective() {
+            Some(crate::network::interface_ipv4(&cfg.lan_proxy.interface)?.to_string())
+        } else {
+            None
+        };
+        let mut doc = crate::generator::generate_singbox_config_with_lan_addr(
+            cfg,
+            outbounds,
+            lan_proxy_addr.as_deref(),
+        )?;
         if let Some(meta) = cfg.active_subscription.as_deref().and_then(|id| crate::subscription::load_subscription_meta(&self.data_dir, id).ok()) {
             if let Some(groups) = doc["outbounds"].as_array_mut() {
                 for group in groups {
