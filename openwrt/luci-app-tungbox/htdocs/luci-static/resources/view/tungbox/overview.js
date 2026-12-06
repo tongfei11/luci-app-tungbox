@@ -1,0 +1,133 @@
+'use strict';
+'require view';
+'require ui';
+'require view.tungbox.api as api';
+'require view.tungbox.connectivity as connectivity';
+
+return view.extend({
+	load: function() {
+		return Promise.all([
+			api.status(),
+			api.getConfig(),
+			api.listProxies().catch(() => ({ proxies: {} })),
+            api.coreInfo()
+		]);
+	},
+
+	render: function(results) {
+		const self = this;
+		const st = results[0] || {};
+		const cfgWrap = results[1] || {};
+		const activeCfg = cfgWrap.active || {};
+		const proxies = (results[2] && results[2].proxies) || {};
+		const component = results[3] || st.core || {};
+		const mainGroup = Object.assign({ all: [], now: '' }, proxies.proxy || {});
+
+		if (st.pending_task && st.pending_task.status === 'awaiting_confirm') {
+			api.showConfirmModal(st.pending_task, () => window.location.reload());
+		}
+
+        let busy = false;
+        const initial = { enabled: !!st.enabled, mode: st.outbound_mode || activeCfg.outbound_mode || 'rule', dns: st.dns_mode || activeCfg.dns_mode || 'fakeip', node: mainGroup.now || '' };
+        const note = E('span', { class: 'tb-save-note', role: 'status', 'aria-live': 'polite' }, '所有修改点击保存后生效');
+        const enabledCheck = E('input', { id: 'tb-enabled', type: 'checkbox', checked: initial.enabled || null, change: updateDirty }, []);
+        const select = (id, value, options) => E('select', { id: id, class: 'cbi-input-select', change: updateDirty }, options.map(o => E('option', { value: o[0], selected: value === o[0] || null }, o[1])));
+        const modeSelect = select('tb-mode', initial.mode, [['rule','规则模式 (Rule)'],['global','全局模式 (Global)'],['direct','直连模式 (Direct)']]);
+        const dnsModeSelect = select('tb-dns', initial.dns, [['fakeip','Fake-IP'],['redir_host','Redir-Host (真实 IP)']]);
+        const nodeSelect = select('tb-node', initial.node, mainGroup.all.length ? mainGroup.all.map(n => [n,n === 'auto' ? '自动选择' : n]) : [['','请先导入订阅']]);
+        nodeSelect.disabled = !mainGroup.all.length;
+        function dirty() {
+            return enabledCheck.checked !== initial.enabled || modeSelect.value !== initial.mode || dnsModeSelect.value !== initial.dns || (mainGroup.all.length && nodeSelect.value !== initial.node);
+        }
+        function updateDirty() {
+            save.disabled = busy || !dirty();
+            note.textContent = dirty() ? '有未保存的修改' : '所有修改点击保存后生效';
+        }
+        function setBusy(value) {
+            busy = value;
+            [enabledCheck,modeSelect,dnsModeSelect,reset].forEach(el => { el.disabled = value; });
+            nodeSelect.disabled = value || !mainGroup.all.length;
+            save.disabled = value || !dirty();
+        }
+        function fail(err) {
+            note.textContent = '保存失败：' + err.message + '。请检查运行状态后重试。';
+            ui.addNotification(null, E('p', note.textContent), 'error');
+            setBusy(false);
+        }
+        const save = E('button', { type: 'button', class: 'btn cbi-button-apply', disabled: true, click: function() {
+            if (busy || !dirty()) return Promise.resolve();
+            setBusy(true);
+            note.textContent = '正在保存…';
+            const next = JSON.parse(JSON.stringify(activeCfg));
+            next.enabled = enabledCheck.checked;
+            next.outbound_mode = modeSelect.value;
+            next.dns_mode = dnsModeSelect.value;
+            const nodeChanged = mainGroup.all.length && nodeSelect.value !== initial.node;
+            const recordConfig = function() {
+                return api.getConfig().then(function(current) {
+                    Object.assign(activeCfg, current.active);
+                    cfgWrap.revision = current.revision;
+                    initial.enabled = next.enabled; initial.mode = next.outbound_mode; initial.dns = next.dns_mode;
+                });
+            };
+            const finish = function() {
+                return (nodeChanged ? api.selectNode('proxy', nodeSelect.value) : Promise.resolve()).then(() => {
+                    window.removeEventListener('beforeunload', beforeLeave);
+                    window.location.reload();
+                }).catch(fail);
+            };
+            const configChanged = next.enabled !== initial.enabled || next.outbound_mode !== initial.mode || next.dns_mode !== initial.dns;
+            if (!configChanged) return finish();
+            return api.applyConfig(cfgWrap.revision || activeCfg.revision || 1, next).then(function(task) {
+                if (task.status === 'awaiting_confirm') {
+                    note.textContent = '配置已应用，等待确认网络变更';
+                    api.showConfirmModal(task, function(confirmed) {
+                        if (confirmed) return recordConfig().then(finish).catch(fail);
+                        window.removeEventListener('beforeunload', beforeLeave);
+                        window.location.reload();
+                    });
+                } else if (task.status === 'succeeded') return recordConfig().then(finish);
+                else throw new Error(task.message || '配置未成功应用');
+            }).catch(fail);
+        } }, '保存');
+        const reset = E('button', { type: 'button', class: 'btn cbi-button-reset', click: function() {
+            enabledCheck.checked = initial.enabled;
+            modeSelect.value = initial.mode;
+            dnsModeSelect.value = initial.dns;
+            nodeSelect.value = initial.node;
+            updateDirty();
+        } }, '重置');
+        function beforeLeave(event) {
+            if (!dirty()) return;
+            event.preventDefault();
+            event.returnValue = '';
+        }
+        window.addEventListener('beforeunload', beforeLeave);
+        const field = (title, control, id, help) => E('div', { class: 'cbi-value' }, [
+            E('label', { class: 'cbi-value-title', for: id }, title),
+            E('div', { class: 'cbi-value-field' }, [control, help ? E('div', { class: 'cbi-value-description' }, help) : ''])
+        ]);
+        return E('div', { class: 'cbi-map tb-page tb-overview' }, [
+            E('link', { rel: 'stylesheet', href: '/luci-static/resources/tungbox.css?v=0334' }, []),
+            st.degraded_reason ? E('div', { class: 'alert-message warning' }, '降级告警：' + st.degraded_reason) : '',
+            E('div', { class: 'tb-overview-status', 'aria-label':'当前运行状态' }, [
+                E('strong', {class: st.enabled ? 'tb-running' : ''}, st.enabled ? '透明代理已启用' : '透明代理已停用'),
+                E('span', {}, ({rule:'规则模式',global:'全局模式',direct:'直连模式'}[st.outbound_mode] || '未知模式') + ' · ' + (st.dns_mode === 'fakeip' ? 'Fake-IP' : 'Redir-Host')),
+                E('span', {}, '局域网代理：' + (st.lan_proxy_effective ? (st.lan_proxy_addr || '接口无可用 IPv4 地址') : '未启用')),
+                E('span', { class:'tb-component-versions' }, 'TungBox ' + (component.tungbox_version || '未知版本') + ' · sing-box ' + (component.version || '未安装'))
+            ]),
+            E('div', { class: 'cbi-section tb-basic-settings' }, [
+                field('主开关',enabledCheck,'tb-enabled'),
+                field('代理节点',nodeSelect,'tb-node'),
+                field('出站模式',modeSelect,'tb-mode'),
+                field('DNS 解析模式',dnsModeSelect,'tb-dns'),
+                E('div', { class:'tb-save-bar' }, [note,reset,save])
+            ]),
+            connectivity.render()
+        ]);
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});

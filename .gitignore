@@ -16,3 +16,7 @@
 .idea/
 .vscode/
 *.swp
+
+# Rust and private VM state
+**/target/
+/.local-docs/
