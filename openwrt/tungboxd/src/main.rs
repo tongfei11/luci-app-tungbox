@@ -50,18 +50,57 @@ fn main() {
             }
             let shared = Arc::new(Mutex::new(st));
 
-            // Background confirmation-timeout watchdog thread
+            // Background confirmation-timeout watchdog thread with crash-recovery backoff
             let watchdog_state = Arc::clone(&shared);
             let watchdog_applier = Arc::clone(&applier);
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(2));
-                if let Ok(mut guard) = watchdog_state.lock() {
-                    if watchdog_applier.run_dir.join("stopping").exists() { continue; }
-                    guard.check_confirmation_timeout(now_unix(), watchdog_applier.as_ref());
-                    if guard.active_config.enabled && !watchdog_applier.core_process_running() {
+            std::thread::spawn(move || {
+                let mut consecutive_failures: u32 = 0;
+                let mut next_retry_at: u64 = 0;
+                loop {
+                    std::thread::sleep(Duration::from_secs(2));
+                    if let Ok(mut guard) = watchdog_state.lock() {
+                        if watchdog_applier.run_dir.join("stopping").exists() {
+                            consecutive_failures = 0;
+                            continue;
+                        }
+                        let now = now_unix();
+                        guard.check_confirmation_timeout(now, watchdog_applier.as_ref());
+                        if !guard.active_config.enabled {
+                            consecutive_failures = 0;
+                            continue;
+                        }
+                        if watchdog_applier.core_process_running() {
+                            consecutive_failures = 0;
+                            continue;
+                        }
+                        if now < next_retry_at {
+                            continue;
+                        }
                         guard.push_log("Core exited; restoring active configuration");
-                        if let Err(e) = guard.restore_runtime(watchdog_applier.as_ref()) {
-                            guard.degraded_reason = Some(format!("core recovery failed: {e}"));
+                        match guard.restore_runtime(watchdog_applier.as_ref()) {
+                            Ok(()) => {
+                                consecutive_failures = 0;
+                                next_retry_at = 0;
+                            }
+                            Err(e) => {
+                                consecutive_failures += 1;
+                                if consecutive_failures >= 5 {
+                                    guard.active_config.enabled = false;
+                                    let _ = guard
+                                        .active_config
+                                        .save_atomic(&guard.data_dir.join("config.json"));
+                                    guard.degraded_reason = Some(format!(
+                                        "core recovery failed {consecutive_failures} times, disabled automatically: {e}"
+                                    ));
+                                    consecutive_failures = 0;
+                                } else {
+                                    let backoff = 2u64 << consecutive_failures.min(4);
+                                    next_retry_at = now + backoff;
+                                    guard.degraded_reason = Some(format!(
+                                        "core recovery failed ({consecutive_failures}/5, retry in {backoff}s): {e}"
+                                    ));
+                                }
+                            }
                         }
                     }
                 }

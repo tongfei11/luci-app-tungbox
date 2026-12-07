@@ -24,10 +24,14 @@ pub struct SubscriptionMeta {
 }
 
 impl SubscriptionMeta {
-    /// Redact query tokens / credentials in subscription URL for read views and logs.
+    /// Redact query tokens / credentials in subscription URL and last_error for read views and logs.
     pub fn redacted(&self) -> Self {
         let mut copy = self.clone();
         copy.source_url = copy.source_url.as_deref().map(redact_url);
+        copy.last_error = copy
+            .last_error
+            .as_deref()
+            .map(crate::core_mgr::sanitize_log_line);
         copy
     }
 }
@@ -57,11 +61,21 @@ pub struct RefreshResult {
 }
 
 pub fn redact_url(url: &str) -> String {
-    if let Some((base, _query)) = url.split_once('?') {
-        format!("{base}?***")
+    let mut sanitized = if let Some((scheme, rest)) = url.split_once("://") {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        if let Some((_, host_port)) = authority.rsplit_once('@') {
+            format!("{scheme}://***@{host_port}{}", &rest[authority_end..])
+        } else {
+            url.to_string()
+        }
     } else {
         url.to_string()
+    };
+    if let Some((base, _query)) = sanitized.split_once('?') {
+        sanitized = format!("{base}?***");
     }
+    sanitized
 }
 
 /// Parse sing-box JSON, Clash YAML, or plain/Base64 URI lists into sing-box outbounds.
@@ -399,15 +413,46 @@ pub fn reconcile_selections(
     (updated, notices)
 }
 
+pub fn validate_subscription_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("订阅链接必须以 http:// 或 https:// 开头".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("订阅链接包含非法空白或控制字符".to_string());
+    }
+    Ok(())
+}
+
+pub fn validate_subscription_id(sub_id: &str) -> Result<(), String> {
+    if sub_id.is_empty()
+        || sub_id.len() > 64
+        || !sub_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!("无效的订阅 ID: {sub_id}"));
+    }
+    Ok(())
+}
+
 /// Fetch remote content with proxy-first and automatic direct fallback.
 pub fn fetch_url_proxy_first(
     url: &str,
     local_proxy_url: Option<&str>,
 ) -> Result<(String, bool), String> {
+    validate_subscription_url(url)?;
+    let url = url.trim();
     if let Some(proxy) = local_proxy_url {
         let out = Command::new("curl")
             .args([
                 "-fsSL",
+                "--proto",
+                "=http,https",
+                "--proto-redir",
+                "=http,https",
+                "--max-filesize",
+                "8388608",
                 "--connect-timeout",
                 "4",
                 "--max-time",
@@ -416,6 +461,7 @@ pub fn fetch_url_proxy_first(
                 "sing-box",
                 "--proxy",
                 proxy,
+                "--",
                 url,
             ])
             .output();
@@ -430,25 +476,33 @@ pub fn fetch_url_proxy_first(
     let out = Command::new("curl")
         .args([
             "-fsSL",
+            "--proto",
+            "=http,https",
+            "--proto-redir",
+            "=http,https",
+            "--max-filesize",
+            "8388608",
             "--connect-timeout",
             "6",
             "--max-time",
             "12",
             "-A",
             "sing-box",
+            "--",
             url,
         ])
         .output()
         .map_err(|e| format!("curl execution failed: {e}"))?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stderr = crate::core_mgr::sanitize_log_line(&String::from_utf8_lossy(&out.stderr));
         return Err(format!("拉取订阅失败: {}", stderr.trim()));
     }
     Ok((String::from_utf8_lossy(&out.stdout).to_string(), false))
 }
 
-pub fn subscription_dir(data_dir: &Path, sub_id: &str) -> PathBuf {
-    data_dir.join("subscriptions").join(sub_id)
+pub fn subscription_dir(data_dir: &Path, sub_id: &str) -> Result<PathBuf, String> {
+    validate_subscription_id(sub_id)?;
+    Ok(data_dir.join("subscriptions").join(sub_id))
 }
 
 pub fn save_subscription(
@@ -456,7 +510,7 @@ pub fn save_subscription(
     meta: &SubscriptionMeta,
     outbounds: &[Value],
 ) -> Result<(), String> {
-    let dir = subscription_dir(data_dir, &meta.id);
+    let dir = subscription_dir(data_dir, &meta.id)?;
     fs::create_dir_all(&dir).map_err(|e| format!("create subscription dir failed: {e}"))?;
 
     let meta_json =
@@ -493,14 +547,14 @@ pub fn list_subscriptions(data_dir: &Path) -> Vec<SubscriptionMeta> {
 }
 
 pub fn load_subscription_meta(data_dir: &Path, sub_id: &str) -> Result<SubscriptionMeta, String> {
-    let path = subscription_dir(data_dir, sub_id).join("meta.json");
+    let path = subscription_dir(data_dir, sub_id)?.join("meta.json");
     let raw = fs::read_to_string(&path)
         .map_err(|e| format!("read subscription meta '{sub_id}' failed: {e}"))?;
     serde_json::from_str(&raw).map_err(|e| format!("parse meta failed: {e}"))
 }
 
 pub fn save_subscription_meta(data_dir: &Path, meta: &SubscriptionMeta) -> Result<(), String> {
-    let dir = subscription_dir(data_dir, &meta.id);
+    let dir = subscription_dir(data_dir, &meta.id)?;
     fs::create_dir_all(&dir).map_err(|e| format!("create subscription dir failed: {e}"))?;
     let meta_json =
         serde_json::to_string_pretty(meta).map_err(|e| format!("serialize meta failed: {e}"))?;
@@ -511,7 +565,7 @@ pub fn save_subscription_meta(data_dir: &Path, meta: &SubscriptionMeta) -> Resul
 }
 
 pub fn delete_subscription(data_dir: &Path, sub_id: &str) -> Result<(), String> {
-    let dir = subscription_dir(data_dir, sub_id);
+    let dir = subscription_dir(data_dir, sub_id)?;
     if !dir.exists() {
         return Err(format!("subscription '{sub_id}' not found"));
     }
@@ -519,7 +573,7 @@ pub fn delete_subscription(data_dir: &Path, sub_id: &str) -> Result<(), String> 
 }
 
 pub fn load_subscription_outbounds(data_dir: &Path, sub_id: &str) -> Result<Vec<Value>, String> {
-    let path = subscription_dir(data_dir, sub_id).join("outbounds.json");
+    let path = subscription_dir(data_dir, sub_id)?.join("outbounds.json");
     let raw = fs::read_to_string(&path)
         .map_err(|e| format!("read subscription outbounds '{sub_id}' failed: {e}"))?;
     serde_json::from_str(&raw).map_err(|e| format!("parse outbounds failed: {e}"))
@@ -584,5 +638,18 @@ mod tests {
     fn preserves_json_and_yaml_imports() {
         assert_eq!(preview_import(r#"{"inbounds":[{"type":"http"}],"outbounds":[{"type":"anytls","tag":"A","server":"example.com","server_port":443,"password":"secret"}]}"#).unwrap().node_count, 1);
         assert_eq!(preview_import("proxies:\n  - name: A\n    type: anytls\n    server: example.com\n    port: 443\n    password: secret").unwrap().node_count, 1);
+    }
+
+    #[test]
+    fn security_validates_subscription_id_url_and_redaction() {
+        assert!(validate_subscription_id("sub-123_abc").is_ok());
+        for bad_id in ["", "../etc", "/tmp/x", "a/b", "sub..1", "a b"] {
+            assert!(validate_subscription_id(bad_id).is_err(), "accepted bad id {bad_id}");
+        }
+        assert!(validate_subscription_url("https://example.com/sub?token=abc").is_ok());
+        for bad_url in ["file:///etc/passwd", "-o/tmp/pwn", "ftp://example.com", "https://ex.com/\nfoo"] {
+            assert!(validate_subscription_url(bad_url).is_err(), "accepted bad url {bad_url}");
+        }
+        assert_eq!(redact_url("https://user:pass@example.com/sub?token=secret"), "https://***@example.com/sub?***");
     }
 }

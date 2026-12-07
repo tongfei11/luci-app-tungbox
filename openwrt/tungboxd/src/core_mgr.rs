@@ -156,7 +156,7 @@ pub fn clash_api_request(
 
     let payload = body.unwrap_or("");
     let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n"
+        "{method} {path} HTTP/1.0\r\nHost: {addr}\r\nConnection: close\r\n"
     );
     if !secret.is_empty() {
         req.push_str(&format!("Authorization: Bearer {secret}\r\n"));
@@ -174,6 +174,7 @@ pub fn clash_api_request(
 
     let mut resp = String::new();
     stream
+        .take(8 * 1024 * 1024)
         .read_to_string(&mut resp)
         .map_err(|e| format!("read Clash API response failed: {e}"))?;
 
@@ -307,24 +308,26 @@ pub fn measure_tcp_delay(server: &str, port: u16, timeout_ms: u64) -> Option<u64
 /// Redact secrets, Bearer tokens, and query tokens before exposing logs to LuCI.
 pub fn sanitize_log_line(line: &str) -> String {
     let mut out = line.to_string();
-    if let Some(idx) = out.find("Bearer ") {
-        let rest = &out[idx + 7..];
+    let mut bearer_pos = 0;
+    while let Some(rel) = out[bearer_pos..].find("Bearer ") {
+        let start = bearer_pos + rel + 7;
+        let rest = &out[start..];
         let token_len = rest
             .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
             .unwrap_or(rest.len());
-        out.replace_range(idx + 7..idx + 7 + token_len, "***");
+        out.replace_range(start..start + token_len, "***");
+        bearer_pos = start + 3;
     }
     for key in ["token=", "password=", "secret=", "key="] {
-        while let Some(idx) = out.find(key) {
-            let start = idx + key.len();
+        let mut pos = 0;
+        while let Some(rel) = out[pos..].find(key) {
+            let start = pos + rel + key.len();
             let rest = &out[start..];
-            if rest.starts_with("***") {
-                break;
-            }
             let val_len = rest
                 .find(|c: char| c == '&' || c.is_whitespace() || c == '"' || c == '\'')
                 .unwrap_or(rest.len());
             out.replace_range(start..start + val_len, "***");
+            pos = start + 3;
         }
     }
     out
@@ -449,5 +452,13 @@ pub fn probe_ip(provider: &str) -> Result<Value,String> {
         assert!(parse_ip_probe("ipify",br#"{"ip":"<script>"}"#).is_err());
         assert!(ip_probe_url("http://127.0.0.1").is_none());
         assert!(probe_ip("file:///etc/passwd").is_err());
+    }
+
+    #[test] fn sanitize_log_line_redacts_multiple_secrets() {
+        let line = "Authorization: Bearer tok1 then Bearer tok2 url?token=abc&token=def&password=p1&password=p2";
+        let out = sanitize_log_line(line);
+        for leak in ["tok1", "tok2", "abc", "def", "p1", "p2"] {
+            assert!(!out.contains(leak), "leaked {leak} in {out}");
+        }
     }
 }

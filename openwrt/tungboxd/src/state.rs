@@ -429,6 +429,12 @@ impl DaemonState {
             ));
         }
 
+        if candidate.lan_proxy.password == "********" {
+            candidate.lan_proxy.password = self.active_config.lan_proxy.password.clone();
+        }
+        if candidate.core.clash_api_secret == "********" {
+            candidate.core.clash_api_secret = self.active_config.core.clash_api_secret.clone();
+        }
         candidate.normalize();
         candidate.validate()?;
         candidate.revision = self.active_config.revision + 1;

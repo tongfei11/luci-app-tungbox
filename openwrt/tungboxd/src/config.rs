@@ -473,6 +473,15 @@ impl AppConfig {
         if self.tun.mtu < 576 || self.tun.mtu > 9000 {
             return Err(format!("invalid TUN MTU {}, expected 576..=9000", self.tun.mtu));
         }
+        if !matches!(
+            self.core.binary_path.as_str(),
+            "/usr/bin/sing-box" | "/usr/local/bin/sing-box"
+        ) {
+            return Err(format!(
+                "unsupported core binary path '{}'; allowed: /usr/bin/sing-box, /usr/local/bin/sing-box",
+                self.core.binary_path
+            ));
+        }
         if !is_loopback_addr(&self.core.clash_api_addr) {
             return Err(format!(
                 "Clash API address '{}' must bind to loopback (127.0.0.1 or [::1])",
@@ -514,6 +523,7 @@ impl AppConfig {
             || self.devices != old.devices
             || self.router_self_proxy != old.router_self_proxy
             || self.transparent_route_mode != old.transparent_route_mode
+            || self.lan_proxy.interface != old.lan_proxy.interface
     }
 
     /// LAN proxy is only effective when transparent proxy (main service) is enabled.

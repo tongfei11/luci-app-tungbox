@@ -128,7 +128,10 @@ pub fn render_nftables_ruleset(cfg: &AppConfig) -> String {
     ));
     out.push_str("        ether saddr @blocked_macs return\n");
     out.push_str("        ether saddr @bypass_macs return\n");
-    if cfg.default_device_policy == DevicePolicy::Bypass {
+    if matches!(
+        cfg.default_device_policy,
+        DevicePolicy::Bypass | DevicePolicy::Block
+    ) {
         out.push_str(&format!(
             "        ether saddr @managed_macs udp dport 53 redirect to :{}\n",
             cfg.dns.listen_port
@@ -163,7 +166,10 @@ pub fn render_nftables_ruleset(cfg: &AppConfig) -> String {
         out.push_str("        ether saddr @blocked_macs return\n");
         out.push_str("        ether saddr @bypass_macs return\n");
 
-        if cfg.default_device_policy == DevicePolicy::Bypass {
+        if matches!(
+            cfg.default_device_policy,
+            DevicePolicy::Bypass | DevicePolicy::Block
+        ) {
             out.push_str(&format!(
                 "        ether saddr @managed_macs meta l4proto {{ tcp, udp }} meta mark set {FWMARK_PROXY}\n"
             ));
@@ -182,28 +188,40 @@ pub fn render_nftables_ruleset(cfg: &AppConfig) -> String {
 const AUTO_INCLUDE: &str = "/usr/share/nftables.d/ruleset-post/10-tungbox-auto-guard.nft";
 const ROUTE_OWNER: &str = "/tmp/tungbox-route-owner";
 const FORWARD_INCLUDE: &str = "/usr/share/nftables.d/chain-pre/forward/90-tungbox.nft";
+const INPUT_INCLUDE: &str = "/usr/share/nftables.d/chain-pre/input/90-tungbox.nft";
 
 fn forward_allow_rules(cfg: &AppConfig) -> String {
     format!("iifname \"{}\" accept comment \"tungbox-forward\"\noifname \"{}\" accept comment \"tungbox-forward\"\n", cfg.tun.interface_name, cfg.tun.interface_name)
 }
 
+fn input_allow_rules(cfg: &AppConfig) -> String {
+    format!("iifname \"{}\" accept comment \"tungbox-input\"\n", cfg.tun.interface_name)
+}
+
 fn allow_tun_forwarding(cfg: &AppConfig) -> Result<(), String> {
     std::fs::create_dir_all(std::path::Path::new(FORWARD_INCLUDE).parent().unwrap()).map_err(|e|e.to_string())?;
     std::fs::write(FORWARD_INCLUDE, forward_allow_rules(cfg)).map_err(|e|e.to_string())?;
+    std::fs::create_dir_all(std::path::Path::new(INPUT_INCLUDE).parent().unwrap()).map_err(|e|e.to_string())?;
+    std::fs::write(INPUT_INCLUDE, input_allow_rules(cfg)).map_err(|e|e.to_string())?;
     for direction in ["iifname", "oifname"] {
         let result = Command::new("nft").args(["insert","rule","inet","fw4","forward",direction,cfg.tun.interface_name.as_str(),"accept","comment","\"tungbox-forward\""]).output().map_err(|e|e.to_string())?;
         if !result.status.success() { return Err(format!("fw4 integration failed: {}",String::from_utf8_lossy(&result.stderr).trim())); }
     }
+    let input_res = Command::new("nft").args(["insert","rule","inet","fw4","input","iifname",cfg.tun.interface_name.as_str(),"accept","comment","\"tungbox-input\""]).output().map_err(|e|e.to_string())?;
+    if !input_res.status.success() { return Err(format!("fw4 input integration failed: {}",String::from_utf8_lossy(&input_res.stderr).trim())); }
     Ok(())
 }
 
 fn remove_managed_routes() {
     let _ = std::fs::remove_file(FORWARD_INCLUDE);
+    let _ = std::fs::remove_file(INPUT_INCLUDE);
     // Delete only the runtime rules carrying our ownership comment.
-    if let Ok(output) = Command::new("nft").args(["-a", "list", "chain", "inet", "fw4", "forward"]).output() {
-        for line in String::from_utf8_lossy(&output.stdout).lines().filter(|l|l.contains("comment \"tungbox-forward\"")) {
-            if let Some(handle) = line.split("# handle ").nth(1).map(str::trim).filter(|h|h.chars().all(|c|c.is_ascii_digit())) {
-                let _ = Command::new("nft").args(["delete","rule","inet","fw4","forward","handle",handle]).output();
+    for (chain, comment) in [("forward", "comment \"tungbox-forward\""), ("input", "comment \"tungbox-input\"")] {
+        if let Ok(output) = Command::new("nft").args(["-a", "list", "chain", "inet", "fw4", chain]).output() {
+            for line in String::from_utf8_lossy(&output.stdout).lines().filter(|l|l.contains(comment)) {
+                if let Some(handle) = line.split("# handle ").nth(1).map(str::trim).filter(|h|h.chars().all(|c|c.is_ascii_digit())) {
+                    let _ = Command::new("nft").args(["delete","rule","inet","fw4",chain,"handle",handle]).output();
+                }
             }
         }
     }
@@ -264,8 +282,6 @@ pub fn apply_managed_routes(cfg: &AppConfig) -> Result<(), String> {
     if cfg.transparent_route_mode == TransparentRouteMode::AutoRedirect {
         allow_tun_forwarding(cfg)?;
         let rules=auto_guard_rules(cfg);
-        std::fs::create_dir_all(std::path::Path::new(AUTO_INCLUDE).parent().unwrap()).map_err(|e|e.to_string())?;
-        std::fs::write(AUTO_INCLUDE,&rules).map_err(|e|e.to_string())?;
         return apply_nftables(&rules);
     }
     for family in ["-4", "-6"] {
@@ -282,7 +298,12 @@ pub fn apply_managed_routes(cfg: &AppConfig) -> Result<(), String> {
     for family in ["-4", "-6"] {
         for args in [vec![family,"route","add","default","dev",cfg.tun.interface_name.as_str(),"table","100","proto","99"],vec![family,"rule","add","priority","8990","fwmark","1","lookup","100"]] {
             let result = Command::new("ip").args(args).output().map_err(|e|e.to_string())?;
-            if !result.status.success() { return Err(format!("policy routing failed: {}",String::from_utf8_lossy(&result.stderr).trim())); }
+            if !result.status.success() {
+                if family == "-6" {
+                    continue;
+                }
+                return Err(format!("policy routing failed: {}",String::from_utf8_lossy(&result.stderr).trim()));
+            }
         }
     }
     allow_tun_forwarding(cfg)
@@ -333,6 +354,23 @@ mod regression_tests {
         let rules=render_nftables_ruleset(&cfg);
         assert!(rules.contains("iifname != { \"br-lan\", \"lo\" } udp dport 1053 drop"));
         assert!(rules.contains("iifname != { \"br-lan\", \"lo\" } tcp dport 1053 drop"));
+    }
+
+    #[test]
+    fn fw4_input_rule_allows_tun_interface() {
+        let cfg = AppConfig::default();
+        let rules = input_allow_rules(&cfg);
+        assert!(rules.contains("iifname \"tun_tungbox\" accept comment \"tungbox-input\""));
+    }
+
+    #[test]
+    fn block_default_policy_does_not_redirect_unlisted_dns() {
+        let mut cfg = AppConfig::default();
+        cfg.enabled = true;
+        cfg.default_device_policy = DevicePolicy::Block;
+        let rules = render_nftables_ruleset(&cfg);
+        assert!(rules.contains("ether saddr @managed_macs udp dport 53 redirect to :1053"));
+        assert!(rules.contains("ether saddr @managed_macs meta l4proto { tcp, udp } meta mark set 1"));
     }
 }
 
