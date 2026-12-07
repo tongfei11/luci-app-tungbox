@@ -355,21 +355,56 @@ fn connectivity_target(target: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-fn connectivity_result(output: &str, success: bool) -> Value {
+fn proxy_endpoint_reachable(proxy_url: &str) -> bool {
+    let host_port = proxy_url
+        .strip_prefix("http://")
+        .or_else(|| proxy_url.strip_prefix("https://"))
+        .unwrap_or(proxy_url)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let Ok(mut addrs) = host_port.to_socket_addrs() else {
+        return false;
+    };
+    let Some(addr) = addrs.next() else {
+        return false;
+    };
+    TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+}
+
+fn connectivity_result(output: &str, success: bool, via: &str) -> Value {
     let mut values=output.split_whitespace();
     let status=values.next().and_then(|v|v.parse::<u16>().ok()).unwrap_or(0);
     let seconds=values.next().and_then(|v|v.parse::<f64>().ok()).filter(|v|v.is_finite() && *v>=0.0);
     let tcp=values.next().and_then(|v|v.parse::<f64>().ok()).filter(|v|v.is_finite() && *v>0.0);
     let tls=values.next().and_then(|v|v.parse::<f64>().ok()).filter(|v|v.is_finite() && *v>0.0);
     let ok=success && ((200..400).contains(&status) || status==403 || status==404) && seconds.is_some();
-    serde_json::json!({"ok":ok,"latency_ms":tls.or(tcp).or(seconds).map(|s|(s*1000.0).round() as u64),"http_status":status,
+    serde_json::json!({"ok":ok,"via":via,"latency_ms":tls.or(tcp).or(seconds).map(|s|(s*1000.0).round() as u64),"http_status":status,
         "error":if ok {None} else if status>=400 {Some(format!("HTTP {status}"))} else {Some("连接失败或超时".into())}})
 }
 /// Only fixed public favicon targets are accepted; never forward arbitrary URLs.
-pub fn check_site(target: &str) -> Result<Value,String> {
+/// When `proxy` is `Some`, routes through sing-box's internal loopback proxy and reports
+/// a distinct error if the proxy listener is not running; when `None` (main switch off),
+/// probes directly from the router.
+pub fn check_site(target: &str, proxy: Option<&str>) -> Result<Value,String> {
     let url=connectivity_target(target).ok_or_else(||"不支持的检测目标".to_string())?;
-    let output=Command::new("curl").args(["-sSI","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","6","--proxy","http://127.0.0.1:17890","--noproxy","","-o","/dev/null","-w","%{http_code} %{time_total} %{time_connect} %{time_appconnect}","--",url]).output().map_err(|e|format!("无法执行访问检查：{e}"))?;
-    Ok(connectivity_result(&String::from_utf8_lossy(&output.stdout),output.status.success()))
+    let via = if proxy.is_some() { "proxy" } else { "direct" };
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sSI","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","6"]);
+    if let Some(proxy_url) = proxy {
+        if !proxy_endpoint_reachable(proxy_url) {
+            return Ok(serde_json::json!({
+                "ok": false,
+                "via": via,
+                "latency_ms": null,
+                "http_status": 0,
+                "error": "核心代理未运行",
+            }));
+        }
+        cmd.args(["--proxy", proxy_url, "--noproxy", ""]);
+    }
+    let output=cmd.args(["-o","/dev/null","-w","%{http_code} %{time_total} %{time_connect} %{time_appconnect}","--",url]).output().map_err(|e|format!("无法执行访问检查：{e}"))?;
+    Ok(connectivity_result(&String::from_utf8_lossy(&output.stdout),output.status.success(),via))
 }
 #[cfg(test)] mod dns_probe_tests {
     use super::*;
@@ -396,14 +431,20 @@ pub fn check_site(target: &str) -> Result<Value,String> {
 #[cfg(test)] mod connectivity_tests {
     use super::*;
     #[test] fn probe_requires_successful_http_response_and_finite_timing() {
-        let result=connectivity_result("200 0.1574",true);assert_eq!(result["ok"],true);assert_eq!(result["latency_ms"],157);
-        assert_eq!(connectivity_result("200 0.9 0.1 0.15",true)["latency_ms"],150);
-        assert_eq!(connectivity_result("403 0.2 0.1 0.15",true)["ok"],true);
-        for (text,success) in [("000 6.0",false),("200 NaN",true),("200 -1",true),("malformed",true)] {assert_eq!(connectivity_result(text,success)["ok"],false);}
+        let result=connectivity_result("200 0.1574",true,"proxy");assert_eq!(result["ok"],true);assert_eq!(result["latency_ms"],157);assert_eq!(result["via"],"proxy");
+        assert_eq!(connectivity_result("200 0.9 0.1 0.15",true,"direct")["latency_ms"],150);
+        assert_eq!(connectivity_result("403 0.2 0.1 0.15",true,"proxy")["ok"],true);
+        for (text,success) in [("000 6.0",false),("200 NaN",true),("200 -1",true),("malformed",true)] {assert_eq!(connectivity_result(text,success,"proxy")["ok"],false);}
     }
     #[test] fn only_known_targets_can_be_probed() {
         assert!(connectivity_target("github").is_some());
-        for target in ["http://127.0.0.1","file:///etc/passwd","github;id","", "https://example.com"] {assert!(connectivity_target(target).is_none());assert!(check_site(target).is_err());}
+        for target in ["http://127.0.0.1","file:///etc/passwd","github;id","", "https://example.com"] {assert!(connectivity_target(target).is_none());assert!(check_site(target, None).is_err());}
+    }
+    #[test] fn unreachable_proxy_reports_core_not_running() {
+        let result = check_site("github", Some("http://127.0.0.1:1")).unwrap();
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["via"], "proxy");
+        assert_eq!(result["error"], "核心代理未运行");
     }
 }
 
@@ -436,13 +477,26 @@ fn parse_ip_probe(provider: &str, data: &[u8]) -> Result<Value,String> {
     if ip.parse::<std::net::IpAddr>().is_err() {return Err("IP 服务返回了无效地址".into());}
     Ok(serde_json::json!({"ip":ip,"geo":geo}))
 }
-pub fn probe_ip(provider: &str) -> Result<Value,String> {
+pub fn probe_ip(provider: &str, proxy: Option<&str>) -> Result<Value,String> {
     let base=ip_probe_url(provider).ok_or_else(||"不支持的 IP 查询来源".to_string())?;
+    let via = if proxy.is_some() { "proxy" } else { "direct" };
     let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
     let url=format!("{base}{}z={nonce}",if base.contains('?'){"&"}else{"?"});
-    let output=Command::new("curl").args(["-fsSL","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","8","--max-filesize","262144","--proxy","http://127.0.0.1:17890","--noproxy","","-A","Mozilla/5.0 TungBox IP Check","--",&url]).output().map_err(|e|format!("无法查询 IP：{e}"))?;
+    let mut cmd = Command::new("curl");
+    cmd.args(["-fsSL","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","8","--max-filesize","262144"]);
+    if let Some(proxy_url) = proxy {
+        if !proxy_endpoint_reachable(proxy_url) {
+            return Err("核心代理未运行".into());
+        }
+        cmd.args(["--proxy", proxy_url, "--noproxy", ""]);
+    }
+    let output=cmd.args(["-A","Mozilla/5.0 TungBox IP Check","--",&url]).output().map_err(|e|format!("无法查询 IP：{e}"))?;
     if !output.status.success() {return Err(format!("IP 查询失败或超时：{}",String::from_utf8_lossy(&output.stderr).chars().take(180).collect::<String>()));}
-    parse_ip_probe(provider,&output.stdout)
+    let mut parsed = parse_ip_probe(provider,&output.stdout)?;
+    if let Some(obj) = parsed.as_object_mut() {
+        obj.insert("via".into(), serde_json::json!(via));
+    }
+    Ok(parsed)
 }
 #[cfg(test)] mod ip_probe_tests {
     use super::*;
@@ -451,7 +505,8 @@ pub fn probe_ip(provider: &str) -> Result<Value,String> {
         assert_eq!(parse_ip_probe("ipsb",br#"{"ip":"2001:db8::1","country":"CN","isp":"test"}"#).unwrap()["geo"],"CN test");
         assert!(parse_ip_probe("ipify",br#"{"ip":"<script>"}"#).is_err());
         assert!(ip_probe_url("http://127.0.0.1").is_none());
-        assert!(probe_ip("file:///etc/passwd").is_err());
+        assert!(probe_ip("file:///etc/passwd", None).is_err());
+        assert_eq!(probe_ip("ipify", Some("http://127.0.0.1:1")).unwrap_err(), "核心代理未运行");
     }
 
     #[test] fn sanitize_log_line_redacts_multiple_secrets() {

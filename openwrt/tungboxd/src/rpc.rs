@@ -706,11 +706,17 @@ pub fn dispatch_rpc(
             RpcResponse::ok(json!({ "lines": lines }))
         }
 
-        "probe_ip" => match crate::core_mgr::probe_ip(req.params["provider"].as_str().unwrap_or("")) {
-            Ok(result)=>RpcResponse::ok(result),Err(err)=>RpcResponse::err(err),
+        "probe_ip" => {
+            let proxy = if state.active_config.enabled { Some("http://127.0.0.1:17890") } else { None };
+            match crate::core_mgr::probe_ip(req.params["provider"].as_str().unwrap_or(""), proxy) {
+                Ok(result)=>RpcResponse::ok(result),Err(err)=>RpcResponse::err(err),
+            }
         },
-        "check_site" => match crate::core_mgr::check_site(req.params["target"].as_str().unwrap_or("")) {
-            Ok(result)=>RpcResponse::ok(result),Err(err)=>RpcResponse::err(err),
+        "check_site" => {
+            let proxy = if state.active_config.enabled { Some("http://127.0.0.1:17890") } else { None };
+            match crate::core_mgr::check_site(req.params["target"].as_str().unwrap_or(""), proxy) {
+                Ok(result)=>RpcResponse::ok(result),Err(err)=>RpcResponse::err(err),
+            }
         },
         "core_info" => RpcResponse::ok(crate::core_update::info(&state.active_config)),
         "update_core" => match crate::core_update::update(state,applier) {

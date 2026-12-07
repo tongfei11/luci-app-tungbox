@@ -64,27 +64,30 @@ pub fn generate_singbox_config_with_lan_addr(
     }));
 
     // Optional LAN proxy inbound: only active when transparent proxy (main switch) is enabled
+    // and the selected LAN interface currently has a usable IPv4 address.
+    // If the interface has no IPv4 yet, skip only the LAN inbound rather than failing
+    // the entire sing-box configuration and blocking transparent proxy apply/restart.
     if cfg.is_lan_proxy_effective() {
-        let listen_addr = lan_proxy_addr
-            .ok_or_else(|| format!("LAN interface '{}' has no usable IPv4 address", cfg.lan_proxy.interface))?;
-        let mut lan_in = json!({
-            "type": "mixed",
-            "tag": "lan-mixed-in",
-            "listen": listen_addr,
-            "listen_port": cfg.lan_proxy.port,
-        });
-        if cfg.lan_proxy.auth_enabled {
-            if let Some(obj) = lan_in.as_object_mut() {
-                obj.insert(
-                    "users".to_string(),
-                    json!([{
-                        "username": cfg.lan_proxy.username,
-                        "password": cfg.lan_proxy.password,
-                    }]),
-                );
+        if let Some(listen_addr) = lan_proxy_addr {
+            let mut lan_in = json!({
+                "type": "mixed",
+                "tag": "lan-mixed-in",
+                "listen": listen_addr,
+                "listen_port": cfg.lan_proxy.port,
+            });
+            if cfg.lan_proxy.auth_enabled {
+                if let Some(obj) = lan_in.as_object_mut() {
+                    obj.insert(
+                        "users".to_string(),
+                        json!([{
+                            "username": cfg.lan_proxy.username,
+                            "password": cfg.lan_proxy.password,
+                        }]),
+                    );
+                }
             }
+            inbounds.push(lan_in);
         }
-        inbounds.push(lan_in);
     }
 
     // 2. Outbounds (Selector + URLTest + subscription nodes + direct)
@@ -598,5 +601,18 @@ mod regression_tests {
         let doc = generate_singbox_config(&cfg, &[]).unwrap();
         let dns = doc["inbounds"].as_array().unwrap().iter().find(|v|v["tag"]=="dns-in").unwrap();
         assert_eq!(dns["listen"], "::");
+    }
+
+    #[test]
+    fn lan_proxy_inbound_is_skipped_when_interface_has_no_ipv4() {
+        let mut cfg = AppConfig::default();
+        cfg.enabled = true;
+        cfg.lan_proxy.enabled = true;
+        let doc = generate_singbox_config_with_lan_addr(&cfg, &[], None).unwrap();
+        let inbounds = doc["inbounds"].as_array().unwrap();
+        assert!(inbounds.iter().any(|v| v["tag"] == "tun-in"));
+        assert!(inbounds.iter().any(|v| v["tag"] == "dns-in"));
+        assert!(inbounds.iter().any(|v| v["tag"] == "internal-mixed-in"));
+        assert!(!inbounds.iter().any(|v| v["tag"] == "lan-mixed-in"));
     }
 }

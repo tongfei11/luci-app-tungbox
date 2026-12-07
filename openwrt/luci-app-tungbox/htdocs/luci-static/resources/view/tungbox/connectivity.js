@@ -176,7 +176,10 @@ return baseclass.extend({
                 renderIP(id);
             }).catch(error=>{
                 if(run.cancelled || disposed || ipSequence[id]!==version)return;
-                ipValues[id]={error:error.name==='AbortError'?'检测超时':'查询失败'};renderIP(id);
+                const message=error && typeof error.message==='string' && error.message.includes('核心代理未运行')
+                    ? '核心代理未运行'
+                    : error && error.name==='AbortError' ? '检测超时' : '查询失败';
+                ipValues[id]={error:message};renderIP(id);
             });
         };
         const checkSites=()=>{

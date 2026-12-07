@@ -34,7 +34,9 @@ pub fn update(state: &mut DaemonState, applier: &dyn RuntimeApplier) -> Result<V
     if package_before.trim().is_empty() { return Err("sing-box 未由 APK 管理，无法自动更新".into()); }
     let outbounds=cfg.active_subscription.as_deref().and_then(|id|load_subscription_outbounds(&state.data_dir,id).ok()).unwrap_or_default();
     let lan_proxy_addr = if cfg.is_lan_proxy_effective() {
-        Some(crate::network::interface_ipv4(&cfg.lan_proxy.interface)?.to_string())
+        crate::network::interface_ipv4(&cfg.lan_proxy.interface)
+            .ok()
+            .map(|addr| addr.to_string())
     } else {
         None
     };

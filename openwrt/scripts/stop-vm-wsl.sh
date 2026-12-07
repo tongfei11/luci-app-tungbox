@@ -9,10 +9,17 @@ if [ ! -f "$PIDFILE" ]; then
   exit 0
 fi
 
-pid="$(cat "$PIDFILE")"
-if ! kill -0 "$pid" 2>/dev/null; then
+pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+if [[ ! "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid" 2>/dev/null; then
   rm -f "$PIDFILE"
   echo "Removed stale OpenWrt VM PID file."
+  exit 0
+fi
+
+cmdline="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+if [[ "$cmdline" != *"qemu-system-x86_64"* || "$cmdline" != *"$VM_DIR"* ]]; then
+  rm -f "$PIDFILE"
+  echo "PID $pid does not match the OpenWrt VM process; removed stale PID file without sending signal."
   exit 0
 fi
 

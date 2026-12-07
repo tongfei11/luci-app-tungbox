@@ -651,7 +651,9 @@ impl DaemonState {
 
     fn runtime_config(&self, cfg: &AppConfig, outbounds: &[Value]) -> Result<Value, String> {
         let lan_proxy_addr = if cfg.is_lan_proxy_effective() {
-            Some(crate::network::interface_ipv4(&cfg.lan_proxy.interface)?.to_string())
+            crate::network::interface_ipv4(&cfg.lan_proxy.interface)
+                .ok()
+                .map(|addr| addr.to_string())
         } else {
             None
         };
@@ -738,6 +740,21 @@ mod failed_recovery_regression_tests {
         let applier=Broken{cleaned:AtomicBool::new(false)};
         assert!(state.restore_runtime(&applier).is_err());
         assert!(applier.cleaned.load(Ordering::SeqCst));
+        let _=fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn runtime_config_succeeds_without_lan_ipv4() {
+        let base=std::env::temp_dir().join(format!("tungbox-lan-fallback-{}",std::process::id()));
+        let state=DaemonState::load(base.join("data"),base.join("run")).unwrap();
+        let mut cfg=AppConfig::default();
+        cfg.enabled=true;
+        cfg.lan_proxy.enabled=true;
+        cfg.lan_proxy.interface="tb-missing0".into();
+        let doc=state.runtime_config(&cfg,&[]).unwrap();
+        let inbounds=doc["inbounds"].as_array().unwrap();
+        assert!(inbounds.iter().any(|v|v["tag"]=="tun-in"));
+        assert!(!inbounds.iter().any(|v|v["tag"]=="lan-mixed-in"));
         let _=fs::remove_dir_all(base);
     }
 }

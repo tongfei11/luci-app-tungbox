@@ -26,7 +26,7 @@ return view.extend({
 
 			E('div', { class: 'cbi-section' }, [
 				E('h3', {}, '端口与安全设置'),
-				E('p', { class: 'cbi-section-descr' }, 'SOCKS5 和 HTTP 共用此端口。' + (st.lan_proxy_effective ? (st.lan_proxy_addr ? '运行地址：' + st.lan_proxy_addr + '。' : '所选 LAN 接口暂时没有可用 IPv4 地址。') : !st.enabled ? '保存设置后，需在首页开启主开关才会生效。' : '') + '监听地址自动取自所选 LAN 接口，并拒绝其他接口入站。'),
+				E('p', { class: 'cbi-section-descr' }, 'SOCKS5 和 HTTP 共用此端口。' + (st.lan_proxy_effective ? (st.lan_proxy_addr ? '运行地址：' + st.lan_proxy_addr + '。' : '所选 LAN 接口暂时没有可用 IPv4 地址，已跳过局域网代理监听（透明代理不受影响）。') : !st.enabled ? '保存设置后，需在首页开启主开关才会生效。' : '') + '监听地址自动取自所选 LAN 接口，并拒绝其他接口入站。'),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '启用局域网代理'), E('div', { class: 'cbi-value-field' }, enabledCheck)]),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, 'LAN 接口'), E('div', { class: 'cbi-value-field' }, ifaceInput)]),
 				E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, '端口'), E('div', { class: 'cbi-value-field' }, portInput)]),

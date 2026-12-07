@@ -65,3 +65,12 @@ test('router PCOnline decodes GBK payload without inserting executable scripts',
 test('manual refresh works in a background document while periodic checks stay paused',async()=>{
  const s=setup();s.document.hidden=true;click(button(s,'刷新所有检测'));await s.flush();assert.equal(s.calls.filter(c=>c[0]==='ip').length,4);assert.ok(![...s.timers.values()].some(t=>t.ms>=20000));
 });
+test('stopped core proxy surfaces explicit core-not-running status on IP and site cards',async()=>{
+ const s=setup({
+  getProbeIP:async()=>{throw new Error('核心代理未运行');},
+  checkSite:async()=>({ok:false,via:'proxy',latency_ms:null,http_status:0,error:'核心代理未运行'})
+ });
+ s.start();await s.flush();
+ assert.ok(cards(s,'tb-ip-card').every(n=>n.textContent.includes('核心代理未运行')));
+ assert.ok(cards(s,'tb-check-card').every(n=>n.textContent.includes('核心代理未运行')));
+});
