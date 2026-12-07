@@ -56,7 +56,7 @@ return view.extend({
             const mac=normalizeMac(raw),hint=hints[raw] || {};
             if(!MAC_RE.test(mac))return;
             const saved=configured[mac];
-            byMac[mac]=Object.assign({mac:mac,name:hint.name || '',policy:cfg.default_device_policy || 'rule',outbound_group:null},saved || {},{
+            byMac[mac]=Object.assign({mac:mac,name:hint.name || '',policy:'rule',outbound_group:null},saved || {},{
                 discovered:true,configured:!!saved,name:(saved && normalizeMac(saved.name)!==mac && saved.name) || hint.name || '',
                 ipv4:(hint.ipaddrs && hint.ipaddrs[0]) || (saved && saved.ipv4) || null,
                 ipv6:(hint.ip6addrs && hint.ip6addrs[0]) || (saved && saved.ipv6) || null
@@ -64,14 +64,10 @@ return view.extend({
         });
         const devices=Object.values(byMac).sort((a,b)=>Number(b.discovered)-Number(a.discovered) || (a.name || a.mac).localeCompare(b.name || b.mac));
         const savedDevices=()=>Object.values(configured);
-        const defaultPolicy=E('select',{class:'cbi-input-select','aria-label':'默认接管策略'},[
-            E('option',{value:'rule',selected:cfg.default_device_policy!=='bypass' || null},'默认按当前模式走代理（可单独排除设备）'),
-            E('option',{value:'bypass',selected:cfg.default_device_policy==='bypass' || null},'默认不走代理（仅接管指定设备）')
-        ]);
-        const apply=function(nextDevices,nextDefault) {
+        const apply=function(nextDevices) {
             const next=JSON.parse(JSON.stringify(cfg));
             next.devices=nextDevices;
-            if(nextDefault!==undefined)next.default_device_policy=nextDefault;
+            next.default_device_policy='rule';
             return api.applyConfig(wrap.revision || cfg.revision || 1,next).then(function(task) {
                 if(task.status==='awaiting_confirm'){api.showConfirmModal(task,()=>window.location.reload());return false;}
                 if(task.status!=='succeeded')throw new Error(task.message || '设备策略未保存');
@@ -91,12 +87,6 @@ return view.extend({
         ]));
         return E('div',{class:'cbi-map tb-page tb-devices'},[
             E('link',{rel:'stylesheet',href:'/luci-static/resources/tungbox.css?v=0325'},[]),
-            E('div',{class:'cbi-section'},[
-                E('h3',{},'默认接管策略'),
-                E('div',{class:'cbi-value'},[E('label',{class:'cbi-value-title'},'未单独设置的设备'),E('div',{class:'cbi-value-field'},[
-                    defaultPolicy,' ',E('button',{type:'button',class:'btn cbi-button-apply',click:ui.createHandlerFn(self,()=>apply(savedDevices(),defaultPolicy.value).catch(notify))},'保存默认策略')
-                ])])
-            ]),
             E('div',{class:'cbi-section'},[
                 E('div',{class:'tb-section-heading'},[E('h3',{},'设备列表'),E('button',{type:'button',class:'btn cbi-button-action',click:()=>window.location.reload()},'刷新设备')]),
                 E('div',{class:'table'},[

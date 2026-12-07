@@ -6,7 +6,7 @@ const source=fs.readFileSync(path.join(__dirname,'../luci-app-tungbox/htdocs/luc
 function E(tag,attrs={},children=[]){const n={tag,attrs,children:(Array.isArray(children)?children:[children]).filter(x=>x!=null),value:attrs.value||'',disabled:!!attrs.disabled};if(tag==='select')n.value=(n.children.find(x=>x.attrs.selected)||n.children[0])?.attrs.value||'';return n;}
 function walk(n){return n&&typeof n==='object'?[n,...n.children.flatMap(walk)]:[];}
 function text(n){return typeof n==='object'?n.children.map(text).join(' '):String(n);}
-function setup(config={},hints={},overrides={}){let modal=[],reloads=0;const calls=[];const api={applyConfig:async(rev,cfg)=>{calls.push({rev,cfg});return{status:'succeeded'};},...overrides};const ui={createHandlerFn:(_,fn)=>fn,showModal:(_,content)=>{modal=content;},hideModal:()=>{modal=[];},addNotification:()=>{}};const page=new Function('view','ui','api','E','window',source)({extend:o=>o},ui,api,E,{location:{reload:()=>reloads++}});const root=page.render([{active:{default_device_policy:'bypass',devices:[],...config},revision:7},hints]);return{root,tree:walk(root),calls,get modal(){return modal.flatMap(walk);},get reloads(){return reloads;}};}
+function setup(config={},hints={},overrides={}){let modal=[],reloads=0;const calls=[];const api={applyConfig:async(rev,cfg)=>{calls.push({rev,cfg});return{status:'succeeded'};},...overrides};const ui={createHandlerFn:(_,fn)=>fn,showModal:(_,content)=>{modal=content;},hideModal:()=>{modal=[];},addNotification:()=>{}};const page=new Function('view','ui','api','E','window',source)({extend:o=>o},ui,api,E,{location:{reload:()=>reloads++}});const root=page.render([{active:{default_device_policy:'rule',devices:[],...config},revision:7},hints]);return{root,tree:walk(root),calls,get modal(){return modal.flatMap(walk);},get reloads(){return reloads;}};}
 const hints={'AA:BB:CC:DD:EE:01':{name:'我的手机',ipaddrs:['192.168.1.10']},'aa:bb:cc:dd:ee:02':{name:'平板',ipaddrs:['192.168.1.11']}};
 function button(tree,label){return tree.find(n=>n.tag==='button'&&text(n)===label);}
 test('discovered devices are selectable without manual MAC or IP fields',async()=>{
@@ -18,8 +18,8 @@ test('discovered devices are selectable without manual MAC or IP fields',async()
  assert.equal(s.calls.length,1);assert.equal(s.calls[0].cfg.devices.length,1,'do not save every discovered device');
  assert.equal(s.calls[0].cfg.devices[0].mac,'aa:bb:cc:dd:ee:01');assert.equal(s.calls[0].cfg.devices[0].ipv4,'192.168.1.10');assert.equal(s.calls[0].cfg.devices[0].policy,'force_proxy');
 });
-test('saving default policy does not create policies for discovered devices',async()=>{
- const s=setup({},hints);await button(s.tree,'保存默认策略').attrs.click();assert.deepEqual(s.calls[0].cfg.devices,[]);
+test('default device policy selector is omitted from devices UI',()=>{
+ const s=setup({},hints);assert.ok(!text(s.root).includes('默认接管策略'));assert.ok(!button(s.tree,'保存默认策略'));
 });
 test('reset removes only the selected saved policy and leaves discovered device visible',async()=>{
  const s=setup({devices:[{mac:'aa:bb:cc:dd:ee:01',name:'手机',policy:'rule'}]},hints);
