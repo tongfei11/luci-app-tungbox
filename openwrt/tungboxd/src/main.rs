@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(cfg.tun.mtu, 1500);
         assert_eq!(cfg.dns.strategy, "prefer_ipv4");
         assert_eq!(cfg.dns_mode, DnsMode::Fakeip);
-        assert_eq!(cfg.default_device_policy, DevicePolicy::Bypass);
+        assert_eq!(cfg.default_device_policy, DevicePolicy::Rule);
         assert!(cfg.validate().is_ok());
     }
 
@@ -218,6 +218,7 @@ mod tests {
     fn device_management_policies_generate_expected_nftables_and_force_proxy_rules() {
         let mut cfg = AppConfig::default();
         cfg.enabled = true;
+        cfg.default_device_policy = DevicePolicy::Bypass;
         cfg.lan_proxy.enabled = true;
         cfg.devices = vec![
             DeviceRule {

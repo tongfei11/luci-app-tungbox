@@ -54,7 +54,7 @@ pub enum DevicePolicy {
 
 impl Default for DevicePolicy {
     fn default() -> Self {
-        Self::Bypass
+        Self::Rule
     }
 }
 
@@ -373,7 +373,7 @@ impl Default for AppConfig {
             confirm_timeout_sec: 90,
             router_self_proxy: false,
             transparent_route_mode: TransparentRouteMode::Nftables,
-            default_device_policy: DevicePolicy::Bypass,
+            default_device_policy: DevicePolicy::Rule,
             lan_proxy: LanProxyConfig::default(),
             tun: TunConfig::default(),
             dns: DnsConfig::default(),

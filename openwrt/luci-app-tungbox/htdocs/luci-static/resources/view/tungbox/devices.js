@@ -56,7 +56,7 @@ return view.extend({
             const mac=normalizeMac(raw),hint=hints[raw] || {};
             if(!MAC_RE.test(mac))return;
             const saved=configured[mac];
-            byMac[mac]=Object.assign({mac:mac,name:hint.name || '',policy:cfg.default_device_policy || 'bypass',outbound_group:null},saved || {},{
+            byMac[mac]=Object.assign({mac:mac,name:hint.name || '',policy:cfg.default_device_policy || 'rule',outbound_group:null},saved || {},{
                 discovered:true,configured:!!saved,name:(saved && normalizeMac(saved.name)!==mac && saved.name) || hint.name || '',
                 ipv4:(hint.ipaddrs && hint.ipaddrs[0]) || (saved && saved.ipv4) || null,
                 ipv6:(hint.ip6addrs && hint.ip6addrs[0]) || (saved && saved.ipv6) || null
@@ -65,8 +65,8 @@ return view.extend({
         const devices=Object.values(byMac).sort((a,b)=>Number(b.discovered)-Number(a.discovered) || (a.name || a.mac).localeCompare(b.name || b.mac));
         const savedDevices=()=>Object.values(configured);
         const defaultPolicy=E('select',{class:'cbi-input-select','aria-label':'默认接管策略'},[
-            E('option',{value:'bypass',selected:cfg.default_device_policy!=='rule' || null},'默认不走代理（仅接管指定设备）'),
-            E('option',{value:'rule',selected:cfg.default_device_policy==='rule' || null},'默认按规则分流（可单独排除设备）')
+            E('option',{value:'rule',selected:cfg.default_device_policy!=='bypass' || null},'默认按当前模式走代理（可单独排除设备）'),
+            E('option',{value:'bypass',selected:cfg.default_device_policy==='bypass' || null},'默认不走代理（仅接管指定设备）')
         ]);
         const apply=function(nextDevices,nextDefault) {
             const next=JSON.parse(JSON.stringify(cfg));
