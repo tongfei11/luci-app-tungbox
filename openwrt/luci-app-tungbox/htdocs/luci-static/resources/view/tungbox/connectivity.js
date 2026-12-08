@@ -153,6 +153,7 @@ return baseclass.extend({
             let promise;
             if(mode==='router')promise=enqueue(run,()=>api.getProbeIP(id==='pconline'?'pcol':id)).then(data=>{
                 if(!data)return {};
+                if(data.ok===false)throw new Error(data.error || '查询失败');
                 if(data.raw_base64){
                     const bytes=Uint8Array.from(atob(data.raw_base64),char=>char.charCodeAt(0));
                     const raw=new TextDecoder(data.encoding || 'gbk').decode(bytes).trim();

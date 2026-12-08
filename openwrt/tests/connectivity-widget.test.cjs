@@ -67,7 +67,7 @@ test('manual refresh works in a background document while periodic checks stay p
 });
 test('stopped core proxy surfaces explicit core-not-running status on IP and site cards',async()=>{
  const s=setup({
-  getProbeIP:async()=>{throw new Error('核心代理未运行');},
+  getProbeIP:async()=>({ok:false,via:'proxy',error:'核心代理未运行'}),
   checkSite:async()=>({ok:false,via:'proxy',latency_ms:null,http_status:0,error:'核心代理未运行'})
  });
  s.start();await s.flush();

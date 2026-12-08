@@ -369,8 +369,22 @@ mod regression_tests {
         cfg.enabled = true;
         cfg.default_device_policy = DevicePolicy::Block;
         let rules = render_nftables_ruleset(&cfg);
-        assert!(rules.contains("ether saddr @managed_macs udp dport 53 redirect to :1053"));
-        assert!(rules.contains("ether saddr @managed_macs meta l4proto { tcp, udp } meta mark set 1"));
+        let redirect_lines: Vec<&str> = rules
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.contains("redirect to :1053"))
+            .collect();
+        assert_eq!(redirect_lines.len(), 2);
+        assert!(redirect_lines.iter().all(|l| l.starts_with("ether saddr @managed_macs ")));
+        assert!(!rules.contains("\n        udp dport 53 redirect to :1053"));
+        assert!(!rules.contains("\n        tcp dport 53 redirect to :1053"));
+        let mark_lines: Vec<&str> = rules
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.contains("meta mark set 1"))
+            .collect();
+        assert_eq!(mark_lines.len(), 1);
+        assert!(mark_lines[0].starts_with("ether saddr @managed_macs "));
     }
 }
 

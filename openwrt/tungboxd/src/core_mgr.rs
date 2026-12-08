@@ -486,7 +486,11 @@ pub fn probe_ip(provider: &str, proxy: Option<&str>) -> Result<Value,String> {
     cmd.args(["-fsSL","--proto","=https","--proto-redir","=https","--connect-timeout","3","--max-time","8","--max-filesize","262144"]);
     if let Some(proxy_url) = proxy {
         if !proxy_endpoint_reachable(proxy_url) {
-            return Err("核心代理未运行".into());
+            return Ok(serde_json::json!({
+                "ok": false,
+                "via": via,
+                "error": "核心代理未运行",
+            }));
         }
         cmd.args(["--proxy", proxy_url, "--noproxy", ""]);
     }
@@ -494,6 +498,7 @@ pub fn probe_ip(provider: &str, proxy: Option<&str>) -> Result<Value,String> {
     if !output.status.success() {return Err(format!("IP 查询失败或超时：{}",String::from_utf8_lossy(&output.stderr).chars().take(180).collect::<String>()));}
     let mut parsed = parse_ip_probe(provider,&output.stdout)?;
     if let Some(obj) = parsed.as_object_mut() {
+        obj.insert("ok".into(), serde_json::json!(true));
         obj.insert("via".into(), serde_json::json!(via));
     }
     Ok(parsed)
@@ -506,7 +511,10 @@ pub fn probe_ip(provider: &str, proxy: Option<&str>) -> Result<Value,String> {
         assert!(parse_ip_probe("ipify",br#"{"ip":"<script>"}"#).is_err());
         assert!(ip_probe_url("http://127.0.0.1").is_none());
         assert!(probe_ip("file:///etc/passwd", None).is_err());
-        assert_eq!(probe_ip("ipify", Some("http://127.0.0.1:1")).unwrap_err(), "核心代理未运行");
+        let stopped = probe_ip("ipify", Some("http://127.0.0.1:1")).unwrap();
+        assert_eq!(stopped["ok"], false);
+        assert_eq!(stopped["via"], "proxy");
+        assert_eq!(stopped["error"], "核心代理未运行");
     }
 
     #[test] fn sanitize_log_line_redacts_multiple_secrets() {
