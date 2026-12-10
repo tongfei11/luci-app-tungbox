@@ -477,6 +477,31 @@ fn parse_ip_probe(provider: &str, data: &[u8]) -> Result<Value,String> {
     if ip.parse::<std::net::IpAddr>().is_err() {return Err("IP 服务返回了无效地址".into());}
     Ok(serde_json::json!({"ip":ip,"geo":geo}))
 }
+fn ip_probe_result(provider: &str, stdout: &[u8], stderr: &[u8], success: bool, via: &str) -> Value {
+    if !success {
+        let detail: String = sanitize_log_line(&String::from_utf8_lossy(stderr))
+            .trim()
+            .chars()
+            .take(180)
+            .collect();
+        let error = if detail.is_empty() {
+            "IP 查询失败或超时".to_string()
+        } else {
+            format!("IP 查询失败或超时：{detail}")
+        };
+        return serde_json::json!({ "ok": false, "via": via, "error": error });
+    }
+    match parse_ip_probe(provider, stdout) {
+        Ok(mut parsed) => {
+            if let Some(obj) = parsed.as_object_mut() {
+                obj.insert("ok".into(), serde_json::json!(true));
+                obj.insert("via".into(), serde_json::json!(via));
+            }
+            parsed
+        }
+        Err(error) => serde_json::json!({ "ok": false, "via": via, "error": error }),
+    }
+}
 pub fn probe_ip(provider: &str, proxy: Option<&str>) -> Result<Value,String> {
     let base=ip_probe_url(provider).ok_or_else(||"不支持的 IP 查询来源".to_string())?;
     let via = if proxy.is_some() { "proxy" } else { "direct" };
@@ -495,13 +520,7 @@ pub fn probe_ip(provider: &str, proxy: Option<&str>) -> Result<Value,String> {
         cmd.args(["--proxy", proxy_url, "--noproxy", ""]);
     }
     let output=cmd.args(["-A","Mozilla/5.0 TungBox IP Check","--",&url]).output().map_err(|e|format!("无法查询 IP：{e}"))?;
-    if !output.status.success() {return Err(format!("IP 查询失败或超时：{}",String::from_utf8_lossy(&output.stderr).chars().take(180).collect::<String>()));}
-    let mut parsed = parse_ip_probe(provider,&output.stdout)?;
-    if let Some(obj) = parsed.as_object_mut() {
-        obj.insert("ok".into(), serde_json::json!(true));
-        obj.insert("via".into(), serde_json::json!(via));
-    }
-    Ok(parsed)
+    Ok(ip_probe_result(provider, &output.stdout, &output.stderr, output.status.success(), via))
 }
 #[cfg(test)] mod ip_probe_tests {
     use super::*;
@@ -515,6 +534,14 @@ pub fn probe_ip(provider: &str, proxy: Option<&str>) -> Result<Value,String> {
         assert_eq!(stopped["ok"], false);
         assert_eq!(stopped["via"], "proxy");
         assert_eq!(stopped["error"], "核心代理未运行");
+        let timed_out = ip_probe_result("ipify", b"", b"curl: (28) Operation timed out", false, "direct");
+        assert_eq!(timed_out["ok"], false);
+        assert_eq!(timed_out["via"], "direct");
+        assert!(timed_out["error"].as_str().unwrap().contains("IP 查询失败或超时"));
+        let bad_resp = ip_probe_result("ipify", br#"{"ip":"<script>"}"#, b"", true, "proxy");
+        assert_eq!(bad_resp["ok"], false);
+        assert_eq!(bad_resp["via"], "proxy");
+        assert_eq!(bad_resp["error"], "IP 服务返回了无效地址");
     }
 
     #[test] fn sanitize_log_line_redacts_multiple_secrets() {
