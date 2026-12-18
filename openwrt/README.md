@@ -1,6 +1,6 @@
 # TungBox for OpenWrt (25.12+)
 
-基于 [TungBox OpenWrt 改造设计](../docs/DESIGN_PLAN.md) 的阶段 1 实现：
+TungBox OpenWrt 的主要组件包括
 
 - `tungboxd/`：Rust 独立管理守护进程（musl 静态编译 + 体积裁剪），负责订阅转换、配置生成与校验、事务修订锁、幂等键、限时确认与断电自动回滚、独立 `table inet tungbox` nftables 规则管理、设备 4 种策略控制与本机回环 Clash API 桥接。
 - `tungbox-service/`：OpenWrt 后端服务包定义（`procd` 启动脚本、默认 UCI 配置、`sysupgrade` 保留清单）。

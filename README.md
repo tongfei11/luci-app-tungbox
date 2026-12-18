@@ -2,11 +2,9 @@
 
 TungBox 的 OpenWrt 版本：Rust 管理守护进程 + ucode/rpcd 桥接 + LuCI 前端，使用 sing-box 代理内核。
 
-当前编译版本：`0334`。实现从 TungBox-main 的 `9379841`（0317）迁入；主要开发与联调基线为 OpenWrt 25.12 ARM64 VM。0334 按协议逐字段核对节点导入并补齐缺口（ECH、客户端证书内联 PEM、Hysteria 窗口参数、HTTP 头、多路复用 Brutal、HTTPUpgrade Host 等），拒绝内核启动时会报错的节点取值，见 [协议参数覆盖矩阵](docs/PROTOCOL_PARAM_COVERAGE.md)。0333 补全 Clash YAML 节点字段导入（ALPN、传输选项、多路复用、Hysteria2/TUIC/Shadowsocks 插件等），对 sing-box JSON 订阅节点做字段清洗，不支持的节点计入“跳过”数量,原因由 RPC 的 `skipped` 字段返回；Base64/URI 列表仍只支持 AnyTLS。0332 修正规则模式 DNS 分流和直连模式启动后的热切换兜底。模拟 LAN 的 IPv4 转发、透明 UDP/QUIC、权限及断电恢复已有验收，真实 IPv6 目的出口和其他硬件兼容性仍有限制，见 [0331 完整批次验收报告](docs/ACCEPTANCE_0331_2026-12-03.md)。
+当前编译版本：`0334`。实现从 TungBox-main 的 `9379841`（0317）迁入；主要开发与联调基线为 OpenWrt 25.12 ARM64 VM。0334 按协议逐字段核对节点导入并补齐缺口（ECH、客户端证书内联 PEM、Hysteria 窗口参数、HTTP 头、多路复用 Brutal、HTTPUpgrade Host 等），拒绝内核启动时会报错的节点取值，见 [协议参数覆盖矩阵](docs/PROTOCOL_PARAM_COVERAGE.md)。0333 补全 Clash YAML 节点字段导入（ALPN、传输选项、多路复用、Hysteria2/TUIC/Shadowsocks 插件等），对 sing-box JSON 订阅节点做字段清洗，不支持的节点计入“跳过”数量,原因由 RPC 的 `skipped` 字段返回；Base64/URI 列表仍只支持 AnyTLS。0332 修正规则模式 DNS 分流和直连模式启动后的热切换兜底。模拟 LAN 的 IPv4 转发、透明 UDP/QUIC、权限及断电恢复已有验收，真实 IPv6 目的出口和其他硬件兼容性仍有限制。
 
-- [最终设计方案](docs/DESIGN_PLAN.md)
 - [开发、构建与 VM 部署说明](openwrt/README.md)
-- [会话衔接与迁移记录](docs/SESSION_HANDOFF.md)
 
 入口：**服务 → TungBox**。包含概览、节点、订阅、规则、设备管理、局域网代理、连接与日志、配置。
 

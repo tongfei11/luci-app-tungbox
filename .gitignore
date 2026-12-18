@@ -20,3 +20,8 @@
 # Rust and private VM state
 **/target/
 /.local-docs/
+
+# 计划、排查、验收和交接记录默认只保留在本地。正式文档按文件放行。
+/doc/
+/docs/*
+!/docs/PROTOCOL_PARAM_COVERAGE.md
