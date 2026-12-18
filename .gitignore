@@ -21,7 +21,9 @@
 **/target/
 /.local-docs/
 
-# 计划、排查、验收和交接记录默认只保留在本地。正式文档按文件放行。
+# 过程文档仅保留在本地，正式文档发布到 GitHub Wiki。
 /doc/
-/docs/*
-!/docs/PROTOCOL_PARAM_COVERAGE.md
+/docs/
+/openwrt/WSL_TEST_VM.md
+/openwrt/README.md
+/openwrt/tungbox-service/files/rulesets/README.md
